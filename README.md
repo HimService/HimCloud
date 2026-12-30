@@ -1,6 +1,9 @@
 # MyCloud v2.0
 
-**MyCloud** 是一套可自行架設、支援多節點管理、可自由分配儲存空間與額度的分散式雲端硬碟系統。  
+> [!NOTE]
+> **版本與更名公告**：原 **HimCloud v1**（已歸檔於 [`V1`](https://github.com/HimService/HimCloud/tree/V1) 分支）已停止維護，不再提供支援；自 **v2.0** 起，原 **HimCloud** 正式更名為 **MyCloud** 並以全新架構重寫。
+
+**MyCloud**（原 HimCloud v2）是一套可自行架設、支援多節點管理、可自由分配儲存空間與額度的分散式雲端硬碟系統。  
 架構借鑑 Pterodactyl 的 Panel + Wings 控制面／資料面分離設計，並針對 **Pterodactyl 容器環境** 與 **Cloudflare Tunnel 免費方案** 進行原生最佳化，同時提供 **Web SPA、Windows 原生桌面端（Wails v2）、跨平台手機 App（Capacitor + Vue 3 / PWA）與 CLI 雙向同步客戶端**。
 
 ---
