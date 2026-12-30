@@ -3,7 +3,7 @@
 # 階段 1：建置 Vue 3 + TypeScript 前端
 FROM node:20-slim AS web-builder
 WORKDIR /src/web
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 COPY web/package.json web/pnpm-lock.yaml* web/.npmrc* ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
