@@ -1,0 +1,1469 @@
+openapi: 3.1.0
+info:
+  title: MyCloud REST, Node Transfer & Interop API
+  version: 2.0.0
+  description: |
+    MyCloud 分散式自架雲端硬碟完整 API 規格（Panel 控制面 + Node 資料面 + WebDAV/S3/WOPI 整合 + 插件系統 + 監控）。
+
+    ### 認證方式
+    - **Panel 瀏覽器操作**：HttpOnly Session Cookie (`mycloud_session`) + 寫入型請求強制驗證 `X-CSRF-Token`。
+    - **程式／腳本／桌面同步**：`Authorization: Bearer mc_<key>` 個人 API Key（支援 Scopes：`read` / `write` / `sync` / `webdav` / `s3`、限定硬碟與到期日，免 CSRF）。
+    - **Node 分片上傳**：短效 `Authorization: Bearer <upload_token>`（預設 5 分鐘，可透過 `/refresh-token` 續簽）。
+    - **Node 下載與線上預覽**：短效 Signed URL（`?token=...`，一般下載 5 分鐘／圖片預覽 10 分鐘／影音串流 30 分鐘）。
+    - **WebDAV**：HTTP Basic Auth（帳號任填，密碼為具備 `webdav` 權限之 `mc_...` 個人 API Key）。
+servers:
+  - url: http://localhost:8080
+    description: 本機 All-in-One 或 Panel 伺服器
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: 基礎健康檢查
+      responses:
+        '200':
+          description: 正常運作（Panel 回傳 mode、transfer_mode、version；獨立 Node 額外回傳 enrolled 與 connected 狀態）
+  /metrics:
+    get:
+      tags: [System]
+      summary: Prometheus 監控指標端點（需於管理後台啟用，支援可選 Bearer Token 認證）
+      responses:
+        '200':
+          description: Prometheus text exposition format (0.0.4)
+        '401':
+          description: 缺少或無效的 Bearer Token
+        '404':
+          description: 管理員尚未啟用 /metrics
+  /api/v1/public/features:
+    get:
+      tags: [Public]
+      summary: 取得前端公開功能開關狀態（自助註冊、邀請碼、忘記密碼、離線下載、秒傳、WebDAV/S3）
+      responses:
+        '200':
+          description: 公開功能開關物件
+
+  /api/v1/setup/status:
+    get:
+      tags: [Setup]
+      summary: 查詢系統是否已完成初始化
+      responses:
+        '200':
+          description: 回傳 initialized、app_name、mode、version
+  /api/v1/setup/initialize:
+    post:
+      tags: [Setup]
+      summary: 建立首位系統管理員與預設本機硬碟（僅系統未初始化時可用）
+      responses:
+        '201':
+          description: 初始化成功並自動登入
+        '409':
+          description: 系統已完成初始化
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 使用者登入（支援 TOTP 2FA 與一次性備用救援碼）
+      responses:
+        '200':
+          description: 登入成功並簽發 Session Cookie 與 CSRF Cookie
+        '401':
+          description: 帳密錯誤或需要 2FA 驗證碼（totp_required=true）
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: 自助註冊新帳號（受管理後台開關、邀請碼、Email 網域規則與預設方案控管）
+      responses:
+        '201':
+          description: 註冊成功並自動登入
+        '403':
+          description: 系統未開放自助註冊或 Email 網域不在允許清單中
+        '409':
+          description: 帳號或 Email 已被註冊
+  /api/v1/auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: 透過 SMTP 寄送 30 分鐘有效的一次性密碼重設連結
+      responses:
+        '200':
+          description: 已受理請求（一律回傳一致訊息防範帳號枚舉）
+        '403':
+          description: 系統未啟用忘記密碼或 SMTP 服務
+  /api/v1/auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: 驗證一次性重設憑證並更新密碼（同步撤銷該帳號所有既有 Session）
+      responses:
+        '200':
+          description: 密碼重設成功
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 登出並撤銷工作階段
+      responses:
+        '200':
+          description: 登出成功
+  /api/v1/auth/totp/status:
+    get:
+      tags: [Auth]
+      summary: 查詢目前帳號是否已啟用 2FA 與剩餘備用救援碼數量
+      responses:
+        '200':
+          description: 回傳 enabled 與 recovery_codes_remaining
+  /api/v1/auth/totp/setup:
+    post:
+      tags: [Auth]
+      summary: 產生 RFC 6238 TOTP 密鑰與 otpauth:// URI
+      responses:
+        '200':
+          description: 回傳 secret 與 otpauth_uri
+  /api/v1/auth/totp/enable:
+    post:
+      tags: [Auth]
+      summary: 驗證 6 位數驗證碼並啟用 2FA，同時核發 8 組一次性備用救援碼
+      responses:
+        '200':
+          description: 啟用成功並回傳 recovery_codes
+  /api/v1/auth/totp/recovery-codes/regenerate:
+    post:
+      tags: [Auth]
+      summary: 重新產生 8 組一次性 2FA 備用救援碼（作廢舊救援碼）
+      responses:
+        '200':
+          description: 回傳新產生的 recovery_codes
+  /api/v1/auth/totp/disable:
+    post:
+      tags: [Auth]
+      summary: 停用 2FA
+      responses:
+        '200':
+          description: 停用成功
+
+  /api/v1/me:
+    get:
+      tags: [User]
+      summary: 取得目前登入使用者資訊與所屬硬碟
+      responses:
+        '200':
+          description: 使用者與硬碟列表
+  /api/v1/me/activity-logs:
+    get:
+      tags: [User]
+      summary: 取得目前使用者的個人操作紀錄（登入、撤銷分享等）
+      responses:
+        '200':
+          description: 個人操作紀錄清單
+  /api/v1/api-keys:
+    get:
+      tags: [User]
+      summary: 列出個人 API Key
+      responses:
+        '200':
+          description: API Key 清單
+    post:
+      tags: [User]
+      summary: 建立個人 API Key（raw_key 僅顯示一次，支援 scopes、drive_id 與 expires_in_days）
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/api-keys/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [User]
+      summary: 撤銷指定 API Key
+      responses:
+        '200':
+          description: 刪除成功
+  /api/v1/usage/monthly:
+    get:
+      tags: [User]
+      summary: 查詢本月累計上傳與下載流量
+      responses:
+        '200':
+          description: 回傳 month、upload_bytes、download_bytes
+
+  /api/v1/drives:
+    get:
+      tags: [Drives]
+      summary: 取得個人擁有的雲端硬碟列表
+      responses:
+        '200':
+          description: 硬碟清單
+  /api/v1/drives/shared:
+    get:
+      tags: [Drives]
+      summary: 取得與我共用的硬碟列表
+      responses:
+        '200':
+          description: 共用硬碟清單
+  /api/v1/drives/{id}/files:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Files]
+      summary: 列出硬碟指定資料夾的檔案與子資料夾（query parent_id）
+      responses:
+        '200':
+          description: 檔案清單
+  /api/v1/drives/{id}/members:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Drives]
+      summary: 列出共用硬碟成員權限
+      responses:
+        '200':
+          description: 成員清單
+    post:
+      tags: [Drives]
+      summary: 新增或更新共用硬碟成員權限（admin / editor / viewer）
+      responses:
+        '201':
+          description: 設定成功
+  /api/v1/drives/{id}/members/{userId}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: userId, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Drives]
+      summary: 移除共用硬碟成員
+      responses:
+        '200':
+          description: 移除成功
+
+  /api/v1/folders:
+    post:
+      tags: [Files]
+      summary: 建立新資料夾
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/files/recent:
+    get:
+      tags: [Files]
+      summary: 取得最近存取的檔案（支援直接預覽）
+      responses:
+        '200':
+          description: 檔案清單
+  /api/v1/files/starred:
+    get:
+      tags: [Files]
+      summary: 取得已加星號的檔案（支援直接預覽）
+      responses:
+        '200':
+          description: 檔案清單
+  /api/v1/files/trash:
+    get:
+      tags: [Files]
+      summary: 取得垃圾桶內的檔案（支援預覽、還原與批次永久刪除）
+      responses:
+        '200':
+          description: 垃圾桶清單
+  /api/v1/files/search:
+    get:
+      tags: [Files]
+      summary: 依關鍵字搜尋檔案（query q）
+      responses:
+        '200':
+          description: 搜尋結果
+  /api/v1/files/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [Files]
+      summary: 重新命名、移動資料夾或切換星號
+      responses:
+        '200':
+          description: 更新成功
+    delete:
+      tags: [Files]
+      summary: 移至垃圾桶（帶 ?permanent=true 時同步刪除 Node 實體物件）
+      responses:
+        '200':
+          description: 刪除成功
+  /api/v1/files/{id}/copy:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Files]
+      summary: 複製檔案
+      responses:
+        '201':
+          description: 複製成功
+  /api/v1/files/{id}/restore:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Files]
+      summary: 從垃圾桶還原檔案
+      responses:
+        '200':
+          description: 還原成功
+  /api/v1/files/{id}/content:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Files]
+      summary: 線上編輯純文字／程式碼檔案（上限 5 MiB，自動遞增歷史版本）
+      responses:
+        '200':
+          description: 儲存成功並回傳更新後的檔案資訊
+  /api/v1/files/{id}/versions:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Files]
+      summary: 取得檔案歷史版本清單
+      responses:
+        '200':
+          description: 版本清單
+  /api/v1/files/{id}/download-ticket:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Transfer]
+      summary: 簽發短效 Signed URL（支援 purpose=download|preview_image|preview_media 與指定 version_id）
+      responses:
+        '200':
+          description: 回傳 Signed URL 與有效期限
+  /api/v1/files/download-archive-ticket:
+    post:
+      tags: [Transfer]
+      summary: 多檔／資料夾即時串流 ZIP 打包下載授權（遞迴展開資料夾並向 Node 註冊短效封存清單，回傳 Signed URL）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_ids]
+              properties:
+                file_ids:
+                  type: array
+                  items: { type: string }
+                archive_name:
+                  type: string
+      responses:
+        '200':
+          description: 回傳串流 ZIP Signed URL、檔名、項目數與總位元組數
+  /api/v1/files/{id}/aux-tickets:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Transfer]
+      summary: 簽發 ZIP 線上目錄列表與圖片縮圖 Signed URL
+      responses:
+        '200':
+          description: 回傳 zip_list_url 與 thumbnail_url
+
+  /api/v1/uploads:
+    get:
+      tags: [Transfer]
+      summary: 查詢目前使用者的上傳工作紀錄
+      responses:
+        '200':
+          description: 上傳工作清單
+    post:
+      tags: [Transfer]
+      summary: 交易式預留硬碟容量並建立分片上傳工作（若提供 sha256 且同節點已有相符物件，直接觸發秒傳回傳 instant=true）
+      responses:
+        '201':
+          description: 建立成功或秒傳完成
+        '507':
+          description: 硬碟剩餘容量不足
+  /api/v1/remote-downloads:
+    get:
+      tags: [Transfer]
+      summary: 列出目前使用者的離線下載背景任務
+      responses:
+        '200':
+          description: 離線下載任務清單
+    post:
+      tags: [Transfer]
+      summary: 提交 HTTP/HTTPS 離線下載任務（受管理後台開關、網域白黑名單、大小、並發上限與 SSRF 防護控管）
+      responses:
+        '202':
+          description: 任務已排入背景下載
+  /api/v1/remote-downloads/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Transfer]
+      summary: 取消進行中的離線下載任務或移除歷史紀錄
+      responses:
+        '200':
+          description: 操作成功
+  /api/v1/uploads/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Transfer]
+      summary: 查詢單一上傳工作狀態（含完成後的 file_id）
+      responses:
+        '200':
+          description: 上傳工作詳情
+    delete:
+      tags: [Transfer]
+      summary: 取消上傳工作、清理暫存檔並釋放預留容量
+      responses:
+        '200':
+          description: 取消成功
+  /api/v1/uploads/{id}/refresh-token:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Transfer]
+      summary: 大檔傳輸中重新簽發 5 分鐘短效 Upload Bearer Token
+      responses:
+        '200':
+          description: 回傳新的 upload_token
+
+  /api/v1/shares:
+    get:
+      tags: [Shares]
+      summary: 列出進行中的有效分享連結（不含已撤銷紀錄）
+      responses:
+        '200':
+          description: 有效分享清單
+    post:
+      tags: [Shares]
+      summary: 建立公開分享（file/folder）或檔案收集連結（request）
+      responses:
+        '201':
+          description: 建立成功並回傳 share_url
+  /api/v1/shares/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Shares]
+      summary: 撤銷分享連結並寫入使用者個人操作紀錄
+      responses:
+        '200':
+          description: 撤銷成功
+  /api/v1/public/shares/{token}:
+    parameters:
+      - {name: token, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Public]
+      summary: 取得公開分享中繼資訊
+      responses:
+        '200':
+          description: 分享資訊
+  /api/v1/public/shares/{token}/ticket:
+    parameters:
+      - {name: token, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Public]
+      summary: 驗證分享密碼並簽發下載或線上預覽 Signed URL（預覽不扣減下載次數）
+      responses:
+        '200':
+          description: 回傳 url、zip_list_url、mime_type、file_name
+  /api/v1/public/requests/{token}:
+    parameters:
+      - {name: token, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Public]
+      summary: 取得檔案收集連結資訊
+      responses:
+        '200':
+          description: 收集連結資訊
+  /api/v1/public/requests/{token}/uploads:
+    parameters:
+      - {name: token, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Public]
+      summary: 免登入透過檔案收集連結建立匿名分片上傳工作
+      responses:
+        '201':
+          description: 回傳 upload_token 與 node_base_url
+
+  /node/api/v1/uploads/{id}/chunks/{index}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: index, in: path, required: true, schema: {type: integer}}
+    put:
+      tags: [Node]
+      summary: 上傳單一分片（WriteAt 零雙倍空間 + X-Chunk-SHA256 驗證 + Token Bucket 限速）
+      responses:
+        '200':
+          description: 分片寫入成功
+  /node/api/v1/uploads/{id}/status:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Node]
+      summary: 查詢已完成分片索引（供斷點續傳）
+      responses:
+        '200':
+          description: 回傳 completed_chunks 與 uploaded_bytes
+  /node/api/v1/uploads/{id}/complete:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Node]
+      summary: 立即回傳 202 Accepted 並於背景執行分片複驗與整檔 SHA-256
+      responses:
+        '202':
+          description: 已進入背景校驗狀態
+  /node/api/v1/files/{objectId}/content:
+    parameters:
+      - {name: objectId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Node]
+      summary: 驗證 Signed URL 並串流回傳檔案（支援 HTTP Range 206 Partial Content）
+      responses:
+        '200':
+          description: 完整檔案串流
+        '206':
+          description: 指定區段串流
+  /node/api/v1/files/{objectId}/zip-list:
+    parameters:
+      - {name: objectId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Node]
+      summary: 免下載整檔讀取 ZIP 壓縮檔目錄清單
+      responses:
+        '200':
+          description: 壓縮檔內容項目列表
+  /node/api/v1/files/{objectId}/thumbnail:
+    parameters:
+      - {name: objectId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Node]
+      summary: 取得圖片 JPEG 縮圖（自動快取於 storage/previews/）
+      responses:
+        '200':
+          description: JPEG 縮圖
+
+  /api/v1/admin/features:
+    get:
+      tags: [Admin]
+      summary: 取得管理員功能開關與限制設定（敏感欄位自動遮蔽）
+      responses:
+        '200':
+          description: 功能開關設定物件
+    put:
+      tags: [Admin]
+      summary: 更新並即時套用功能開關與限制（自助註冊、離線下載、SMTP、協議、Prometheus /metrics）
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/admin/smtp/test:
+    post:
+      tags: [Admin]
+      summary: 透過已儲存之 SMTP 設定發送測試郵件
+      responses:
+        '200':
+          description: 測試郵件寄送成功
+  /api/v1/admin/invites:
+    get:
+      tags: [Admin]
+      summary: 列出所有自助註冊邀請碼
+      responses:
+        '200':
+          description: 邀請碼清單
+    post:
+      tags: [Admin]
+      summary: 簽發新邀請碼（可自訂代碼、指定方案、使用次數上限與有效天數）
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/admin/invites/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Admin]
+      summary: 撤銷指定邀請碼
+      responses:
+        '200':
+          description: 撤銷成功
+  /api/v1/admin/dashboard:
+    get:
+      tags: [Admin]
+      summary: 取得系統總覽統計、節點狀態與近期操作紀錄
+      responses:
+        '200':
+          description: Dashboard 資料
+  /api/v1/admin/nodes:
+    get:
+      tags: [Admin]
+      summary: 列出所有內建與外部節點（含 transfer_mode、storage_reserved_bytes、config_version）
+      responses:
+        '200':
+          description: 節點清單
+    post:
+      tags: [Admin]
+      summary: 建立外部節點並產出 30 分鐘有效的一次性 enrollment_token
+      description: 支援設定 name、region、public_url、transfer_mode（inherit|cloudflare|direct|custom）、storage_limit_gb、storage_reserved_gb；節點首次綁定後 Panel 將自動下發完整設定至 node.db。
+      responses:
+        '201':
+          description: 建立成功，回傳 node、enrollment_token、enrollment_expires_at 與 panel_url
+  /api/v1/admin/nodes/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Admin]
+      summary: 取得單一節點詳情與即時資源統計
+      responses:
+        '200':
+          description: 節點詳情
+    patch:
+      tags: [Admin]
+      summary: 編輯節點並即時熱推送至目標節點（config_version++）
+      description: 支援更新 name、region、public_url、transfer_mode、storage_limit_gb、storage_reserved_gb、allow_new_drives、maintenance_mode、disabled。若設為 disabled=true 將立即中斷外部節點 WSS 連線；其餘更新將透過 node.sync_config 即時熱推送至在線節點。
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/admin/nodes/{id}/rotate-token:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 重置並輪替外部節點一次性註冊憑證（30 分鐘有效）
+      description: 立即作廢舊 node_secret 並強制中斷既有 WSS 連線，回傳新的 enrollment_token、enrollment_expires_at 與 panel_url。
+      responses:
+        '200':
+          description: 回傳新的 enrollment_token、enrollment_expires_at 與 panel_url
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: 列出所有使用者（含即時彙總之已使用容量與總額度）
+      responses:
+        '200':
+          description: 使用者清單
+    post:
+      tags: [Admin]
+      summary: 建立使用者並可指定初始節點、方案與自定義額度
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/admin/users/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [Admin]
+      summary: 編輯已建立使用者（帳號、Email、重設密碼、角色、方案、自定義額度、停權狀態）
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/admin/users/{id}/drives:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Admin]
+      summary: 查詢指定使用者名下所有已分配的硬碟與節點
+      responses:
+        '200':
+          description: 硬碟清單
+  /api/v1/admin/drives:
+    get:
+      tags: [Admin]
+      summary: 列出全系統所有硬碟
+      responses:
+        '200':
+          description: 硬碟清單
+    post:
+      tags: [Admin]
+      summary: 分發指定節點的新硬碟給指定使用者並自定義額度
+      responses:
+        '201':
+          description: 分發成功
+  /api/v1/admin/drives/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [Admin]
+      summary: 修改指定硬碟名稱與自定義容量額度 (GB)
+      responses:
+        '200':
+          description: 更新成功
+    delete:
+      tags: [Admin]
+      summary: 移除指定硬碟並釋放節點已分配額度
+      responses:
+        '200':
+          description: 刪除成功
+  /api/v1/admin/drives/{id}/migrate:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 排入跨節點硬碟遷移背景工作（Node-to-Node 串流拉取）
+      responses:
+        '202':
+          description: 已建立遷移背景工作
+  /api/v1/admin/plans:
+    get:
+      tags: [Admin]
+      summary: 列出所有儲存方案
+      responses:
+        '200':
+          description: 方案清單
+    post:
+      tags: [Admin]
+      summary: 新增自訂儲存方案
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/admin/plans/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [Admin]
+      summary: 編輯既有儲存方案（容量、單檔上限、限速、保留天數、權限開關）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                policy:
+                  type: object
+                  properties:
+                    history: {type: boolean, description: 允許查閱及復原私人硬碟的歷史版本}
+            example: {policy: {history: true}}
+      responses:
+        '200':
+          description: 更新成功
+    delete:
+      tags: [Admin]
+      summary: 刪除儲存方案
+      responses:
+        '200':
+          description: 刪除成功
+  /api/v1/admin/backups/run:
+    post:
+      tags: [Admin]
+      summary: 立即執行 Panel 資料庫熱備份並產出 SHA-256 還原清單
+      responses:
+        '200':
+          description: 備份完成
+  /api/v1/admin/jobs:
+    get:
+      tags: [Admin]
+      summary: 查詢背景排程與遷移工作紀錄
+      responses:
+        '200':
+          description: 工作清單
+  /api/v1/admin/settings/webhook:
+    put:
+      tags: [Admin]
+      summary: 設定 Discord Webhook 事件通知網址
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/admin/cloudflare/tunnel:
+    post:
+      tags: [Admin]
+      summary: 透過最小權限 Cloudflare API Token 自動建立 Tunnel
+      responses:
+        '201':
+          description: 回傳 tunnel_id 與 tunnel_token
+  /api/v1/admin/factory-reset:
+    post:
+      tags: [Admin]
+      summary: 徹底回復原廠設定（需帶 {"confirm":"RESET"}，清空全部資料庫與儲存物件並停止服務）
+      responses:
+        '202':
+          description: 已啟動回復原廠設定
+
+  /webdav/{driveId}/{path}:
+    parameters:
+      - {name: driveId, in: path, required: true, schema: {type: string}}
+      - {name: path, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Interop]
+      summary: WebDAV 完整讀寫掛載（支援 OPTIONS / PROPFIND / GET / HEAD / PUT / MKCOL / DELETE / MOVE / COPY / LOCK / UNLOCK，含共用硬碟權限與秒傳去重）
+      responses:
+        '307':
+          description: GET 重導向至短效 Signed URL（PUT 回傳 201/204、MOVE/COPY 回傳 201/204）
+  /s3/{bucket}/{key}:
+    parameters:
+      - {name: bucket, in: path, required: true, schema: {type: string}}
+      - {name: key, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Interop]
+      summary: S3 相容單次上傳（支援 AWS SigV4 與 Bearer API Key，同時支援 GET / HEAD / DELETE）
+      responses:
+        '200':
+          description: 上傳成功並回傳 SHA-256 ETag
+  /wopi/files/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Interop]
+      summary: WOPI CheckFileInfo 端點（Office 線上協作整合，受後台 wopi_enabled 開關控管）
+      responses:
+        '200':
+          description: 回傳檔案 WOPI 中繼資料
+
+  /api/v1/branding:
+    get:
+      tags: [Public]
+      summary: 取得自訂品牌名稱、Logo 與外觀設定
+      responses:
+        '200':
+          description: 品牌設定物件
+  /api/v1/auth/oidc/login:
+    get:
+      tags: [Auth]
+      summary: 發起 OIDC SSO 單一登入重導向
+      responses:
+        '302':
+          description: 重導向至 OIDC IdP 授權頁
+  /api/v1/auth/oidc/callback:
+    get:
+      tags: [Auth]
+      summary: 處理 OIDC SSO 回呼並建立登入 Session
+      responses:
+        '302':
+          description: 驗證成功並導回前端首頁
+  /api/v1/auth/passkey/challenge:
+    post:
+      tags: [Auth]
+      summary: 產生 WebAuthn / Passkey 驗證挑戰值
+      responses:
+        '200':
+          description: 回傳一次性 Challenge
+  /api/v1/auth/passkey/credentials:
+    get:
+      tags: [Auth]
+      summary: 列出目前帳號已綁定的 Passkey 憑證（限 Session）
+      responses:
+        '200':
+          description: Passkey 憑證清單
+  /api/v1/auth/passkey/register:
+    post:
+      tags: [Auth]
+      summary: 註冊新的 Passkey 憑證（限 Session）
+      responses:
+        '201':
+          description: 綁定成功
+  /api/v1/auth/passkey/credentials/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Auth]
+      summary: 移除指定的 Passkey 憑證（限 Session）
+      responses:
+        '200':
+          description: 已移除
+
+  /api/v1/me/preferences:
+    get:
+      tags: [User]
+      summary: 取得個人介面與體驗偏好設定
+      responses:
+        '200':
+          description: 偏好設定物件
+    put:
+      tags: [User]
+      summary: 更新個人介面與體驗偏好設定
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/me/devices:
+    get:
+      tags: [User]
+      summary: 列出目前帳號已登入裝置與 Session 清單（限 Session）
+      responses:
+        '200':
+          description: 裝置清單
+  /api/v1/me/devices/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [User]
+      summary: 強制登出指定裝置 Session（限 Session）
+      responses:
+        '200':
+          description: 已撤銷該裝置 Session
+  /api/v1/announcements:
+    get:
+      tags: [User]
+      summary: 取得目前有效且未關閉的系統公告
+      responses:
+        '200':
+          description: 公告清單
+  /api/v1/announcements/{id}/dismiss:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [User]
+      summary: 將指定系統公告標記為已讀／隱藏
+      responses:
+        '200':
+          description: 已關閉公告
+  /api/v1/redeem:
+    post:
+      tags: [User]
+      summary: 兌換空間或儲存方案兌換碼
+      responses:
+        '200':
+          description: 兌換成功並回傳結果訊息
+
+  /api/v1/files/fts:
+    get:
+      tags: [Files]
+      summary: 全文檢索（FTS5）搜尋檔案與標籤
+      responses:
+        '200':
+          description: 符合條件的檔案清單
+  /api/v1/files/batch-trash:
+    post:
+      tags: [Files]
+      summary: 批次將多個檔案或資料夾移至垃圾桶
+      responses:
+        '200':
+          description: 批次移入垃圾桶完成
+  /api/v1/tags:
+    get:
+      tags: [Files]
+      summary: 列出使用者所有已建立的檔案標籤
+      responses:
+        '200':
+          description: 標籤清單
+  /api/v1/files/{id}/tags:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Files]
+      summary: 取得指定檔案的標籤列表
+      responses:
+        '200':
+          description: 檔案標籤清單
+    post:
+      tags: [Files]
+      summary: 為指定檔案新增標籤
+      responses:
+        '201':
+          description: 新增成功
+  /api/v1/files/{id}/tags/{tag}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: tag, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Files]
+      summary: 移除指定檔案的特定標籤
+      responses:
+        '200':
+          description: 已移除
+  /api/v1/remote-downloads/batch:
+    post:
+      tags: [RemoteDownloads]
+      summary: 批次建立離線下載任務（支援多 URL 與 Aria2 整合）
+      responses:
+        '201':
+          description: 已建立批次任務
+  /api/v1/plugins/ui-manifest:
+    get:
+      tags: [Plugins]
+      summary: 取得已啟用插件宣告的檔案右鍵動作與沙箱預覽器清單
+      responses:
+        '200':
+          description: 插件 UI 清單
+  /api/v1/plugins/{id}/actions/{actionId}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: actionId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Plugins]
+      summary: 驗證檔案權限後觸發已啟用插件的自訂檔案動作
+      responses:
+        '200':
+          description: 插件動作執行結果
+
+  /api/v1/admin/branding:
+    put:
+      tags: [Admin]
+      summary: 更新站點品牌名稱與自訂圖片
+      responses:
+        '200':
+          description: 更新成功
+  /api/v1/admin/announcements:
+    get:
+      tags: [Admin]
+      summary: 列出所有系統公告
+      responses:
+        '200':
+          description: 公告清單
+    post:
+      tags: [Admin]
+      summary: 建立新的系統公告
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/admin/redeem-codes:
+    get:
+      tags: [Admin]
+      summary: 列出所有空間／方案兌換碼
+      responses:
+        '200':
+          description: 兌換碼清單
+    post:
+      tags: [Admin]
+      summary: 簽發新的空間／方案兌換碼
+      responses:
+        '201':
+          description: 建立成功
+  /api/v1/admin/redeem-codes/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Admin]
+      summary: 撤銷指定兌換碼
+      responses:
+        '200':
+          description: 已撤銷
+  /api/v1/admin/nodes/{id}/metrics:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Admin]
+      summary: 查詢指定儲存節點的即時 CPU／記憶體／磁碟效能指標
+      responses:
+        '200':
+          description: 節點效能指標
+  /api/v1/admin/nodes/{id}/maintenance:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 切換指定儲存節點的維護模式
+      responses:
+        '200':
+          description: 狀態已更新
+  /api/v1/admin/nodes/{id}/drain:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 啟動節點安全排空（將該節點硬碟遷移至其他健康節點）
+      responses:
+        '202':
+          description: 已排入排空遷移工作
+  /api/v1/admin/integrity/runs:
+    get:
+      tags: [Admin]
+      summary: 查詢 Bit-Rot 完整性巡檢與孤兒物件 GC 執行紀錄
+      responses:
+        '200':
+          description: 巡檢紀錄清單
+  /api/v1/admin/integrity/scrub:
+    post:
+      tags: [Admin]
+      summary: 手動觸發 Bit-Rot 檔案完整性巡檢
+      responses:
+        '200':
+          description: 巡檢完成並回傳報告
+  /api/v1/admin/integrity/orphan-gc:
+    post:
+      tags: [Admin]
+      summary: 掃描並清理節點孤兒儲存物件（支援 dry_run 試跑）
+      responses:
+        '200':
+          description: 清理完成並回傳統計
+  /api/v1/admin/notifications/test:
+    post:
+      tags: [Admin]
+      summary: 發送測試通知至已設定之通知管道
+      responses:
+        '200':
+          description: 測試通知已發送
+  /api/v1/admin/notifications/check-quota:
+    post:
+      tags: [Admin]
+      summary: 手動執行使用者空間配額告警檢查
+      responses:
+        '200':
+          description: 檢查完成
+  /api/v1/admin/backups:
+    get:
+      tags: [Admin]
+      summary: 列出備份保險庫中所有備份紀錄
+      responses:
+        '200':
+          description: 備份清單
+  /api/v1/admin/backups/full:
+    post:
+      tags: [Admin]
+      summary: 建立全量備份（含資料庫與設定）
+      responses:
+        '201':
+          description: 全量備份完成
+  /api/v1/admin/backups/policy:
+    put:
+      tags: [Admin]
+      summary: 更新自動備份排程與保留策略
+      responses:
+        '200':
+          description: 策略已更新
+  /api/v1/admin/backups/{id}/verify:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 驗證指定備份檔的 SHA-256 完整性
+      responses:
+        '200':
+          description: 驗證通過
+  /api/v1/admin/backups/{id}/restore:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 從指定備份保險庫快照還原資料
+      responses:
+        '200':
+          description: 還原完成
+  /api/v1/admin/plugins:
+    get:
+      tags: [Admin]
+      summary: 列出已掃描到的所有 Panel 插件與權限／執行狀態
+      responses:
+        '200':
+          description: 插件清單
+  /api/v1/admin/plugins/rescan:
+    post:
+      tags: [Admin]
+      summary: 重新掃描 plugins/ 目錄發現新插件
+      responses:
+        '200':
+          description: 掃描完成
+  /api/v1/admin/plugins/{id}/enable:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 核准插件申請權限並啟動插件子行程
+      responses:
+        '200':
+          description: 插件已啟用
+  /api/v1/admin/plugins/{id}/disable:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 停用並關閉指定插件子行程
+      responses:
+        '200':
+          description: 插件已停用
+  /api/v1/admin/plugins/{id}/config:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [Admin]
+      summary: 更新插件設定並透過 JSON-RPC 熱推送至執行中插件
+      responses:
+        '200':
+          description: 設定已更新
+  /api/v1/admin/plugins/{id}/reload:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 重新啟動指定插件子行程
+      responses:
+        '200':
+          description: 重新載入完成
+  /api/v1/admin/plugins/{id}/logs:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Admin]
+      summary: 取得指定插件最近的即時記憶體日誌（最多 200 筆）
+      responses:
+        '200':
+          description: 插件日誌清單
+  /api/v1/admin/plugins/{id}/ping:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Admin]
+      summary: 主動對執行中插件執行 RPC 健康探測並回傳延遲毫秒數
+      responses:
+        '200':
+          description: 健康探測結果
+  /api/v1/admin/plugins/install:
+    post:
+      tags: [Admin]
+      summary: 上傳 .zip / .mcplugin 壓縮包安全安裝插件（預設停用，含 Zip Slip 防護）
+      responses:
+        '201':
+          description: 安裝成功
+  /api/v1/admin/plugins/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      tags: [Admin]
+      summary: 安全停用並徹底卸載指定插件目錄與專屬 KV 資料
+      responses:
+        '200':
+          description: 卸載成功
+  /api/v1/plugins/{id}/assets/{path}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: path, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Plugins]
+      summary: 取得已啟用插件的 Sandboxed 預覽器靜態資源
+      responses:
+        '200':
+          description: 靜態資源內容
+  /api/v1/plugins/{id}/webhook/{hook}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: hook, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Plugins]
+      summary: 接收外部服務 Webhook 並轉發給具備 webhook.inbound 權限的執行中插件
+      responses:
+        '200':
+          description: Webhook 處理結果
+  /api/v1/admin/protection:
+    get:
+      tags: [Protection]
+      summary: 查看備援配對及最近 100 筆事件
+      description: 需要管理員工作階段和 view 權限，個人 API Key 不適用。
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: 時間戳以 Unix 秒表示。配對 Bytes 為累計傳輸量。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pairs:
+                    type: array
+                    items: {$ref: '#/components/schemas/ProtectionPair'}
+                  events:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      properties:
+                        Source: {type: string}
+                        Target: {type: string}
+                        Action: {enum: [sync, verify, drill]}
+                        State: {type: string}
+                        Detail: {type: string}
+                        Started: {type: integer}
+                        Finished: {type: integer}
+                        Bytes: {type: integer, format: int64}
+        '401': {description: 未登入}
+        '403': {description: 需要管理員及檢視權限}
+        '503': {description: 資料庫不支援}
+    post:
+      tags: [Protection]
+      summary: 設定配對、執行任務、列出快照或復原檔案
+      description: |
+        上限 8192 位元組。所有操作需要 view。bind、update、remove 另需 configure，
+        sync 需 backup，verify 和 drill 需 drill，restore 需 restore。
+        bind 和 update 提交完整設定，其餘操作 Pair 只需 Source 和 Target。
+        files 及 restore 需 Snapshot，restore 另需 File。演練不改變正式路由。
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Action, Pair]
+              properties:
+                Action: {enum: [bind, update, remove, sync, verify, drill, history, files, restore]}
+                Pair: {$ref: '#/components/schemas/ProtectionPair'}
+                Snapshot: {type: string}
+                File: {type: string}
+              allOf:
+                - if: {properties: {Action: {enum: [bind, update]}}}
+                  then: {properties: {Pair: {required: [Kind, Mode, Retention, Interval]}}}
+                - if: {properties: {Action: {enum: [files, restore]}}}
+                  then: {required: [Snapshot]}
+                - if: {properties: {Action: {const: restore}}}
+                  then: {required: [File]}
+            examples:
+              bind:
+                value:
+                  Action: bind
+                  Pair: {Source: node-a, Target: node-b, Kind: backup, Mode: performance, Pool: auto, Encrypted: true, SnapshotBytes: 2147483648, Retention: 30, Interval: 21600}
+              sync:
+                value: {Action: sync, Pair: {Source: node-a, Target: node-b}}
+              restore:
+                value: {Action: restore, Pair: {Source: node-a, Target: node-b}, Snapshot: snap-1, File: file-1}
+      responses:
+        '200':
+          description: 設定回傳 ok，history 回傳 snapshots，files 回傳 files，restore 回傳 file。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  snapshots:
+                    type: array
+                    maxItems: 500
+                    items: {type: object, properties: {ID: {type: string}, Created: {type: integer}}}
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ID: {type: string}
+                        Drive: {type: string}
+                        Parent: {type: string}
+                        Name: {type: string}
+                        Folder: {type: boolean}
+                        Trashed: {type: boolean}
+                        Shared: {type: boolean}
+                        Owner: {type: string}
+                        Object: {type: string}
+                        SHA: {type: string}
+                        Mime: {type: string}
+                        Size: {type: integer, format: int64}
+                  file: {type: object}
+        '202':
+          description: sync、verify 或 drill 已接受，請 GET 查詢結果。
+          content:
+            application/json:
+              schema: {type: object, properties: {accepted: {const: true}}}
+        '400': {description: 請求格式錯誤}
+        '401': {description: 未登入}
+        '403': {description: 權限、CSRF 或動作無效}
+        '404': {description: 找不到快照或檔案}
+        '409': {description: 節點、配對、任務、容量或復原條件衝突}
+        '502': {description: 復原傳輸或驗證失敗}
+  /api/v1/me/history:
+    get:
+      tags: [Protection]
+      summary: 查詢方案是否開放歷史版本與最近 500 筆私人檔案紀錄
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: 未開放時只回傳 enabled 為 false。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
+                  items:
+                    type: array
+                    maxItems: 500
+                    items:
+                      type: object
+                      properties:
+                        Snapshot: {type: string}
+                        File: {type: string}
+                        Name: {type: string}
+                        Created: {type: integer}
+                        Size: {type: integer, format: int64}
+        '401': {description: 未登入}
+        '403': {description: 需要有效工作階段}
+    post:
+      tags: [Protection]
+      summary: 在原私人硬碟根目錄建立歷史副本
+      description: 上限 2048 位元組。每次成功請求都會新增副本。
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Snapshot, File]
+              properties:
+                Snapshot: {type: string}
+                File: {type: string}
+            example: {Snapshot: snap-1, File: file-1}
+      responses:
+        '200':
+          description: 已建立復原副本
+          content:
+            application/json:
+              schema: {type: object, properties: {file: {type: object}}}
+        '400': {description: 請求格式錯誤}
+        '401': {description: 未登入}
+        '403': {description: 方案未開放或工作階段驗證失敗}
+        '404': {description: 版本不存在或無權存取}
+        '409': {description: 原硬碟、節點或空間不符合復原條件}
+        '502': {description: 傳輸或校驗失敗}
+  /node/api/v1/protection/mirror:
+    put:
+      tags: [NodeInternal]
+      summary: 傳送嚴謹模式分塊（僅節點間）
+      security: [{mirrorTicket: []}]
+      parameters:
+        - {name: X-Chunk-Index, in: header, required: true, schema: {type: integer, minimum: 0}}
+        - {$ref: '#/components/parameters/MirrorDigest'}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '204': {description: 分塊已確認，回傳 X-Verified-SHA256}
+        '403': {description: 授權無效}
+        '422': {description: 分塊長度或雜湊錯誤}
+    post:
+      tags: [NodeInternal]
+      summary: 確認整檔雜湊並提交嚴謹上傳（僅節點間）
+      security: [{mirrorTicket: []}]
+      parameters:
+        - {$ref: '#/components/parameters/MirrorDigest'}
+      responses:
+        '204': {description: 整檔驗證成功，回傳 X-Verified-SHA256}
+        '409': {description: 提交失敗}
+  /node/api/v1/protection/content:
+    get:
+      tags: [NodeInternal]
+      summary: 讀取復原串流（僅節點間）
+      security: [{restoreTicket: []}]
+      responses:
+        '200':
+          description: 復原檔案
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '403': {description: 授權無效}
+components:
+  securitySchemes:
+    sessionCookie: {type: apiKey, in: cookie, name: mycloud_session}
+    csrfHeader: {type: apiKey, in: header, name: X-CSRF-Token, description: 同一工作階段的 mycloud_csrf Cookie 值}
+    mirrorTicket: {type: apiKey, in: query, name: token, description: vault.mirror 節點專用授權}
+    restoreTicket: {type: apiKey, in: query, name: token, description: vault.restore 節點專用授權}
+  parameters:
+    MirrorDigest:
+      name: X-Content-SHA256
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+  schemas:
+    ProtectionPair:
+      type: object
+      required: [Source, Target]
+      properties:
+        Source: {type: string}
+        Target: {type: string}
+        Kind: {enum: [backup, standby]}
+        Mode: {enum: [performance, strict], description: strict 僅適用於 standby}
+        Degrade: {type: boolean, default: true}
+        Encrypted: {type: boolean, default: true}
+        Pool: {type: string, example: auto}
+        SnapshotBytes: {type: integer, format: int64, minimum: 0, maximum: 1152921504606846976}
+        Retention: {type: integer, minimum: 1, maximum: 3650, description: 快照保留天數}
+        Interval: {type: integer, minimum: 5, maximum: 31536000, description: 同步間隔秒數}
+        Priority: {type: integer, minimum: 0, maximum: 100}
+        DrillDays: {type: integer, minimum: 0, maximum: 365}
+        Mbps: {type: integer, minimum: 0, maximum: 1000000}
+        WindowMbps: {type: integer, minimum: 0, maximum: 1000000}
+        StartHour: {type: integer, minimum: 0, maximum: 23}
+        EndHour: {type: integer, minimum: 0, maximum: 23}
+        State: {readOnly: true, enum: [pending, running, copied, verified, drilled, interrupted, failed]}
+        Detail: {type: string, readOnly: true}
+        Finished: {type: integer, readOnly: true}
+        LastCopy: {type: integer, readOnly: true}
+        LastDrill: {type: integer, readOnly: true}
+        Bytes: {type: integer, format: int64, readOnly: true}
+        Required: {type: integer, format: int64, readOnly: true}

@@ -1,0 +1,68 @@
+{
+  "_comment": "MyCloud Panel Standalone Pterodactyl Egg",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-28T00:00:00+08:00",
+  "name": "MyCloud Panel",
+  "author": "mycloud@localhost",
+  "description": "獨立中央管理面板（不負責大檔資料面傳輸，專注於驗證、權限、中繼資料與外部 Node WSS 控制通道）。",
+  "features": null,
+  "docker_images": {
+    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+  },
+  "file_denylist": [],
+  "startup": "/usr/local/bin/mycloud panel",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"HTTP 伺服器已開始監聽\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nmkdir -p /mnt/server/{config,data,logs,backups,tmp}\necho 'MyCloud Panel 初始化完成'\n",
+      "container": "debian:bookworm-slim",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "對外存取網址",
+      "description": "Panel 對外網址（例如 https://drive.example.com）",
+      "env_variable": "APP_URL",
+      "default_value": "https://drive.example.com",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string"
+    },
+    {
+      "name": "監聽連接埠",
+      "description": "對應 Pterodactyl Allocation Port",
+      "env_variable": "APP_PORT",
+      "default_value": "8080",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer"
+    },
+    {
+      "name": "啟用 Cloudflare Tunnel",
+      "description": "true / false",
+      "env_variable": "CLOUDFLARE_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:true,false"
+    },
+    {
+      "name": "Cloudflare Tunnel Token",
+      "description": "Panel 專用 Tunnel Token",
+      "env_variable": "CLOUDFLARE_TUNNEL_TOKEN",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string"
+    }
+  ]
+}

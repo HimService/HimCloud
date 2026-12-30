@@ -1,0 +1,51 @@
+# 執行期資料、資料庫與儲存目錄
+data/
+data-*/
+storage/
+storage-*/
+logs/
+backups/
+tmp/
+container_data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.log
+
+# 本機設定檔與環境變數（僅保留 *.example.yaml）
+config.yaml
+config.panel.yaml
+config.node.yaml
+.env
+.env.*
+
+# 編譯產物與發佈暫存
+dist/
+release-work/
+plugins/*/bin/
+*.exe
+*.zip
+*.apk
+*.aab
+
+# 前端 / 桌面端 / 手機端依賴與建置輸出
+node_modules/
+web/dist/
+mobile/dist/
+desktop/app/frontend/dist/
+desktop/app/build/bin/
+*.tsbuildinfo
+
+# Android / Gradle 本機設定（含個人本機 SDK 路徑）與建置快取
+mobile/android/local.properties
+mobile/android/.gradle/
+mobile/android/app/build/
+mobile/android/capacitor-cordova-android-plugins/build/
+
+# IDE 與作業系統暫存檔
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

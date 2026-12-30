@@ -1,0 +1,36 @@
+# MyCloud 獨立儲存節點（Node）極簡啟動設定檔範例
+# 節點名稱、地區、對外傳輸網址、容量上限與傳輸模式皆由 Panel 資料庫統一管理，
+# 節點首次透過 enrollment_token 綁定後，Panel 會自動將完整設定下發並寫入本機 node.db。
+app:
+  mode: "node"
+  host: "0.0.0.0"
+  port: 8081
+
+node:
+  # 1. 連線至 Panel 的端點與網路設定（控制面）
+  panel_url: "https://drive.example.com" # 支援 http://（自動轉 ws）或 https://（自動轉 wss）
+  panel_via_cloudflare: false            # 若 Node 連線至 Panel 有經過 Cloudflare 請設為 true（自動調整 WSS 心跳防 100 秒斷線）
+  panel_proxy_url: ""                    # 選填：Node 若在內網需經代理連外，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080
+  panel_tls_insecure: false              # 選填：僅內網自簽憑證時設為 true
+  panel_ca_cert: ""                      # 選填：自訂根憑證 PEM 路徑
+  panel_extra_headers: {}                # 選填：額外連線標頭（例如 Cloudflare Access Service Token）
+  # panel_extra_headers:
+  #   CF-Access-Client-Id: "xxxx.access"
+  #   CF-Access-Client-Secret: "yyyy"
+
+  # 2. 一次性綁定密鑰（於 Panel 後台「新增外部節點」產生，預設 30 分鐘有效）
+  # 首次綁定成功後，長期憑證會自動寫入 node.db；重啟時將自動優先使用 node.db 憑證，無須擔心舊密鑰殘留。
+  enrollment_token: ""
+  re_enroll: false                       # 僅需強制以新密鑰重新綁定時設為 true
+
+  # 3. 本機硬體與實體路徑設定
+  db_path: "data/node.db"
+  storage_path: "storage"
+  storage_reserved_gb: 5                 # 本機磁碟安全保留底線（實際保留空間取 max(Panel設定, 本機設定)）
+
+log:
+  level: "info" # debug | info | warn | error
+  format: "text" # text | json
+
+# 節點備援環境變數，完整設定請見 docs/protection.md。下列名稱不是 YAML 欄位。
+# 備援 Node：MYCLOUD_VAULT_PATHS、MYCLOUD_VAULT_KEY。請另行保管密鑰，不要提交至版本庫。

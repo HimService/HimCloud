@@ -1,0 +1,63 @@
+# MyCloud All-in-One（單機整合模式）設定檔範例（所有項目皆可透過環境變數覆寫）
+# 若採 Panel 與獨立 Node 分離部署，請分別參考：
+#   - 純 Panel 模式：config.panel.example.yaml
+#   - 獨立 Node 模式：config.node.example.yaml
+app:
+  name: "MyCloud"
+  mode: "all-in-one" # all-in-one | panel | node
+  host: "0.0.0.0"
+  port: 8080
+  public_url: "http://localhost:8080"
+  timezone: "Asia/Taipei"
+  locale: "zh-TW"
+  web_dist_dir: "web/dist"
+  data_dir: "data"
+  allow_sign_up: false
+
+database:
+  driver: "sqlite" # sqlite | postgres (V0.5)
+  panel_db_path: "data/panel.db"
+  busy_timeout_ms: 5000
+
+security:
+  signing_secret: "" # 留空將自動產生並保存於 panel.db
+  session_ttl_hours: 168
+  cookie_secure: false # 正式 HTTPS 環境建議設為 true
+  default_quota_gb: 10
+  login_max_attempts: 10
+  login_window_sec: 300
+
+transfer:
+  mode: "cloudflare" # cloudflare(強制分片<=64MiB) | direct(預設關閉分片整檔直傳) | custom(自由選擇分片或直傳)
+  chunk_size_mb: 16
+  concurrency: 4
+  upload_session_hours: 48
+  download_ticket_sec: 300
+  preview_image_sec: 600
+  preview_media_sec: 1800
+  upload_ticket_sec: 300
+
+# 僅供 all-in-one 模式初始化「本機內建節點」使用；
+# 若要新增其他外部儲存節點，請直接於 Panel 後台「節點管理」建立並存入資料庫（無須修改此檔）。
+node:
+  name: "local-node"
+  region: "Default"
+  db_path: "data/node.db"
+  storage_path: "storage"
+  storage_limit_gb: 100
+  storage_reserved_gb: 5
+
+plugins:
+  enabled: true
+  dir: "plugins" # 新放入此目錄的插件預設為停用，須由管理員於後台審閱權限後手動啟用
+  call_timeout_sec: 15
+  max_restarts: 5
+
+log:
+  level: "info" # debug | info | warn | error
+  format: "text" # text | json
+
+# 節點備援環境變數，完整設定請見 docs/protection.md。下列名稱不是 YAML 欄位。
+# Panel：MYCLOUD_PROTECTION_ENDPOINTS、MYCLOUD_PROTECTION_ROOT、MYCLOUD_PROTECTION_GRANTS
+# 通知：MYCLOUD_PROTECTION_EMAIL、MYCLOUD_PROTECTION_DISCORD
+# 備援 Node：MYCLOUD_VAULT_PATHS、MYCLOUD_VAULT_KEY。請另行保管密鑰，不要提交至版本庫。

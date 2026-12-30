@@ -1,0 +1,53 @@
+{
+  "id": "com.mycloud.example-event-logger",
+  "name": "事件記錄與統計範例插件",
+  "version": "1.0.0",
+  "description": "官方示範插件：訂閱檔案上傳、刪除、分享與登入事件，將統計次數寫入隔離 KV 並提供查詢動作。",
+  "author": "MyCloud Team",
+  "min_mycloud_version": "1.9.0",
+  "runtime": "process",
+  "entrypoint": {
+    "windows_amd64": "bin/plugin-windows-amd64.exe",
+    "linux_amd64": "bin/plugin-linux-amd64",
+    "linux_arm64": "bin/plugin-linux-arm64"
+  },
+  "capabilities": [
+    "events.subscribe:file.uploaded",
+    "events.subscribe:file.deleted",
+    "events.subscribe:share.created",
+    "events.subscribe:user.logged_in",
+    "kv.storage"
+  ],
+  "extensions": {
+    "hooks": [
+      "file.uploaded",
+      "file.deleted",
+      "share.created",
+      "user.logged_in"
+    ],
+    "file_actions": [
+      {
+        "id": "stats",
+        "label": "檢視事件統計",
+        "description": "回傳此範例插件累計收到的系統事件次數與目前前綴設定。"
+      }
+    ]
+  },
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "log_prefix": {
+        "type": "string",
+        "title": "日誌前綴",
+        "description": "寫入主程式日誌時附加的前綴字串。",
+        "default": "[ExampleLogger]"
+      },
+      "verbose": {
+        "type": "boolean",
+        "title": "詳細記錄模式",
+        "description": "啟用後於日誌中包含事件資源 ID。",
+        "default": true
+      }
+    }
+  }
+}

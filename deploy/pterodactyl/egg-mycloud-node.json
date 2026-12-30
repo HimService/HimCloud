@@ -1,0 +1,104 @@
+{
+  "_comment": "MyCloud Storage Node Standalone Pterodactyl Egg",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-28T00:00:00+08:00",
+  "name": "MyCloud Node",
+  "author": "mycloud@localhost",
+  "description": "獨立 MyCloud 儲存節點：僅需提供 Panel 端點與一次性綁定密鑰，啟動後自動回連 Panel 並將完整節點設定同步寫入本機 node.db。",
+  "features": null,
+  "docker_images": {
+    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+  },
+  "file_denylist": [],
+  "startup": "/usr/local/bin/mycloud node",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"HTTP 伺服器已開始監聽\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nmkdir -p /mnt/server/{config,data,storage,logs,tmp}\necho 'MyCloud Node 初始化完成'\n",
+      "container": "debian:bookworm-slim",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Panel 網址",
+      "description": "MyCloud Panel 端點網址（支援 http:// 或 https://，Node 將主動回連 WS/WSS）",
+      "env_variable": "PANEL_URL",
+      "default_value": "https://drive.example.com",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string"
+    },
+    {
+      "name": "一次性綁定密鑰",
+      "description": "由 Panel 管理員後台「新增外部節點」產生的 NODE_ENROLLMENT_TOKEN（綁定後憑證與設定將持久化於 node.db）",
+      "env_variable": "NODE_ENROLLMENT_TOKEN",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string"
+    },
+    {
+      "name": "連線至 Panel 經過 Cloudflare",
+      "description": "若 Panel 端點掛在 Cloudflare 後方請設為 true，自動縮短 WSS 心跳週期防斷線",
+      "env_variable": "PANEL_VIA_CLOUDFLARE",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:true,false"
+    },
+    {
+      "name": "連外代理伺服器（選填）",
+      "description": "若此節點需經 HTTP/SOCKS5 代理連線至 Panel，例如 http://127.0.0.1:7890",
+      "env_variable": "PANEL_PROXY_URL",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string"
+    },
+    {
+      "name": "略過 Panel TLS 憑證檢查",
+      "description": "僅於內網自簽憑證環境設為 true",
+      "env_variable": "PANEL_TLS_INSECURE",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:true,false"
+    },
+    {
+      "name": "本機磁碟保留安全底線 (GB)",
+      "description": "本機保留空間下限（實際保留空間取 Panel 設定與此值的較大者）",
+      "env_variable": "STORAGE_RESERVED_GB",
+      "default_value": "5",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|integer|min:0"
+    },
+    {
+      "name": "啟用 Cloudflare Tunnel",
+      "description": "true / false",
+      "env_variable": "CLOUDFLARE_ENABLED",
+      "default_value": "false",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:true,false"
+    },
+    {
+      "name": "Cloudflare Tunnel Token",
+      "description": "此節點專屬的 Tunnel Token（選填）",
+      "env_variable": "CLOUDFLARE_TUNNEL_TOKEN",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string"
+    }
+  ]
+}

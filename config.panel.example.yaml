@@ -1,0 +1,52 @@
+# MyCloud 純 Panel（控制平面）設定檔範例
+# 所有儲存節點（名稱、地區、對外傳輸網址、容量上限、傳輸模式）皆於 Panel 後台新增並存入 panel.db，
+# 無須在此檔案中填寫任何節點資訊。
+app:
+  name: "MyCloud"
+  mode: "panel"
+  host: "0.0.0.0"
+  port: 8080
+  public_url: "https://drive.example.com" # 供外部 Node 綁定指引與分享連結使用
+  timezone: "Asia/Taipei"
+  locale: "zh-TW"
+  web_dist_dir: "web/dist"
+  data_dir: "data"
+  allow_sign_up: false
+
+database:
+  driver: "sqlite" # sqlite | postgres
+  panel_db_path: "data/panel.db"
+  busy_timeout_ms: 5000
+
+security:
+  signing_secret: "" # 留空將自動產生主金鑰並保存於 panel.db；每個節點將自動衍生獨立簽章金鑰
+  session_ttl_hours: 168
+  cookie_secure: true # 正式 HTTPS 環境建議設為 true
+  default_quota_gb: 10
+  login_max_attempts: 10
+  login_window_sec: 300
+
+transfer:
+  # 全域預設傳輸模式；單一節點可於 Panel 後台覆寫為 inherit | cloudflare | direct | custom
+  mode: "cloudflare"
+  chunk_size_mb: 16
+  concurrency: 4
+  upload_session_hours: 48
+  download_ticket_sec: 300
+  preview_image_sec: 600
+  preview_media_sec: 1800
+  upload_ticket_sec: 300
+
+plugins:
+  enabled: true
+  dir: "plugins" # 新放入此目錄的插件預設為停用，須由管理員於後台審閱權限後手動啟用
+  call_timeout_sec: 15
+  max_restarts: 5
+
+log:
+  level: "info" # debug | info | warn | error
+  format: "text" # text | json
+
+# 節點備援環境變數，完整設定請見 docs/protection.md。下列名稱不是 YAML 欄位。
+# Panel：MYCLOUD_PROTECTION_ENDPOINTS、MYCLOUD_PROTECTION_ROOT、MYCLOUD_PROTECTION_GRANTS
+# 通知：MYCLOUD_PROTECTION_EMAIL、MYCLOUD_PROTECTION_DISCORD

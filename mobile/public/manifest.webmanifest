@@ -1,0 +1,11 @@
+{
+  "name": "MyCloud Mobile",
+  "short_name": "MyCloud",
+  "description": "MyCloud 分散式自架雲端硬碟跨平台手機客戶端",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "lang": "zh-Hant"
+}

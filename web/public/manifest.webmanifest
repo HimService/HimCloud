@@ -1,0 +1,10 @@
+{
+  "name": "MyCloud 雲端硬碟",
+  "short_name": "MyCloud",
+  "description": "可自行架設的多節點分散式雲端硬碟平台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#2563eb",
+  "icons": []
+}

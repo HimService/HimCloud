@@ -1,0 +1,21 @@
+[Unit]
+Description=MyCloud Distributed Self-Hosted Cloud Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mycloud
+Group=mycloud
+WorkingDirectory=/opt/mycloud
+Environment=APP_MODE=all-in-one
+Environment=APP_PORT=8080
+Environment=TRANSFER_MODE=cloudflare
+ExecStart=/opt/mycloud/mycloud all-in-one -config /opt/mycloud/config.yaml
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+services:
+  mycloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mycloud-all-in-one
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      APP_NAME: "MyCloud"
+      APP_MODE: "all-in-one"
+      APP_PORT: "8080"
+      APP_URL: "http://localhost:8080"
+      APP_TIMEZONE: "Asia/Taipei"
+      APP_LOCALE: "zh-TW"
+      TRANSFER_MODE: "cloudflare"
+      CLOUDFLARE_ENABLED: "false"
+      CLOUDFLARE_TUNNEL_TOKEN: ""
+      STORAGE_LIMIT_GB: "100"
+      STORAGE_RESERVED_GB: "5"
+      UPLOAD_CHUNK_SIZE_MB: "16"
+      UPLOAD_CONCURRENCY: "4"
+    volumes:
+      - ./container_data:/home/container

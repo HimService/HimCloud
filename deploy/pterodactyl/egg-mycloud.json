@@ -1,0 +1,104 @@
+{
+  "_comment": "MyCloud All-in-One Pterodactyl Egg (Panel + Local Node + Cloudflared)",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-28T00:00:00+08:00",
+  "name": "MyCloud All-in-One",
+  "author": "mycloud@localhost",
+  "description": "單機快速部署 MyCloud（同時包含 Panel、內建 Node、SQLite 與 Cloudflare Tunnel），且日後可直接新增外部 Node 擴充容量。",
+  "features": null,
+  "docker_images": {
+    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+  },
+  "file_denylist": [],
+  "startup": "/usr/local/bin/mycloud all-in-one",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"HTTP 伺服器已開始監聽\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nmkdir -p /mnt/server/{config,data,storage,logs,backups,tmp}\necho 'MyCloud All-in-One 初始化完成'\n",
+      "container": "debian:bookworm-slim",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "系統名稱",
+      "description": "顯示於網頁標題與安裝精靈的預設名稱",
+      "env_variable": "APP_NAME",
+      "default_value": "MyCloud",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:64"
+    },
+    {
+      "name": "對外存取網址",
+      "description": "Panel 對外網址（例如 https://drive.example.com）",
+      "env_variable": "APP_URL",
+      "default_value": "https://drive.example.com",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string"
+    },
+    {
+      "name": "監聽連接埠",
+      "description": "對應 Pterodactyl Primary Allocation Port",
+      "env_variable": "APP_PORT",
+      "default_value": "8080",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|integer"
+    },
+    {
+      "name": "傳輸模式",
+      "description": "cloudflare | direct | custom",
+      "env_variable": "TRANSFER_MODE",
+      "default_value": "cloudflare",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:cloudflare,direct,custom"
+    },
+    {
+      "name": "啟用 Cloudflare Tunnel",
+      "description": "設為 true 以於容器內自動啟動 cloudflared",
+      "env_variable": "CLOUDFLARE_ENABLED",
+      "default_value": "true",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:true,false"
+    },
+    {
+      "name": "Cloudflare Tunnel Token",
+      "description": "從 Cloudflare Zero Trust 取得的 Tunnel Token",
+      "env_variable": "CLOUDFLARE_TUNNEL_TOKEN",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string"
+    },
+    {
+      "name": "本機節點容量上限 (GB)",
+      "description": "限制此容器內建儲存節點可分配的總容量",
+      "env_variable": "STORAGE_LIMIT_GB",
+      "default_value": "100",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|integer|min:1"
+    },
+    {
+      "name": "分片大小 (MB)",
+      "description": "Cloudflare 免費方案建議設為 16",
+      "env_variable": "UPLOAD_CHUNK_SIZE_MB",
+      "default_value": "16",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|integer|min:1|max:64"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "MyCloud Desktop",
+  "outputfilename": "MyCloudDesktop",
+  "frontend:install": "pnpm install",
+  "frontend:build": "pnpm run build",
+  "frontend:dev:watcher": "pnpm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "./frontend/src",
+  "author": {
+    "name": "MyCloud",
+    "email": "desktop@mycloud.local"
+  },
+  "info": {
+    "companyName": "MyCloud",
+    "productName": "MyCloud Desktop",
+    "productVersion": "2.0.0",
+    "copyright": "Copyright © 2026 MyCloud",
+    "comments": "MyCloud 原生雲端硬碟與雙向同步桌面客戶端"
+  }
+}
