@@ -10,7 +10,7 @@
   "description": "獨立 MyCloud 儲存節點：僅需提供 Panel 端點與一次性綁定密鑰，啟動後自動回連 Panel 並將完整節點設定同步寫入本機 node.db。",
   "features": null,
   "docker_images": {
-    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+    "MyCloud Official": "ghcr.io/himservice/himcloud:latest"
   },
   "file_denylist": [],
   "startup": "/usr/local/bin/mycloud node",

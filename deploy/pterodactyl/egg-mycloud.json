@@ -10,7 +10,7 @@
   "description": "單機快速部署 MyCloud（同時包含 Panel、內建 Node、SQLite 與 Cloudflare Tunnel），且日後可直接新增外部 Node 擴充容量。",
   "features": null,
   "docker_images": {
-    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+    "MyCloud Official": "ghcr.io/himservice/himcloud:latest"
   },
   "file_denylist": [],
   "startup": "/usr/local/bin/mycloud all-in-one",

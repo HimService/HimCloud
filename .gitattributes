@@ -1,0 +1,24 @@
+# 預設自動偵測文字檔換行符
+* text=auto
+
+# Linux 容器腳本、Dockerfile 與設定檔強制使用 LF，避免 Windows clone 後 Docker 建置失敗
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.service text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Windows 腳本維持 CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 二進位檔案不轉換換行符
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary

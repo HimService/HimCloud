@@ -10,7 +10,7 @@
   "description": "獨立中央管理面板（不負責大檔資料面傳輸，專注於驗證、權限、中繼資料與外部 Node WSS 控制通道）。",
   "features": null,
   "docker_images": {
-    "MyCloud Official": "ghcr.io/mycloud/mycloud:latest"
+    "MyCloud Official": "ghcr.io/himservice/himcloud:latest"
   },
   "file_denylist": [],
   "startup": "/usr/local/bin/mycloud panel",

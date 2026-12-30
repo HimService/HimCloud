@@ -40,16 +40,18 @@ flowchart LR
 ### 2.1 確認 Docker 映像檔來源
 三份官方 Egg 預設使用的映像檔名稱為：
 ```text
-ghcr.io/mycloud/mycloud:latest
+ghcr.io/himservice/himcloud:latest
 ```
-若您是從原始碼自建或使用私人映像庫，請先在開發機或 Wings 主機上建置並推送（或本機保留）映像：
+本儲存庫已內建 GitHub Actions（`.github/workflows/docker-publish.yml`），推送至 `main` 或建立版本 Tag 時會自動建置並發佈支援 `linux/amd64` 與 `linux/arm64` 的映像至 GHCR（請確認倉庫管理員已在 GitHub Packages 將該套件設為 **Public**）。
+
+若您是從原始碼自建或使用私人映像庫，也可自行建置並推送（或於 Wings 主機本機建置）：
 
 ```bash
 # 在專案根目錄建置映像（支援 linux/amd64 與 linux/arm64）
-docker build -t ghcr.io/mycloud/mycloud:latest .
+docker build -t ghcr.io/himservice/himcloud:latest .
 
 # 若需推送至自己的容器倉庫（例如 GHCR 或 Docker Hub）
-docker tag ghcr.io/mycloud/mycloud:latest ghcr.io/<你的帳號>/mycloud:latest
+docker tag ghcr.io/himservice/himcloud:latest ghcr.io/<你的帳號>/mycloud:latest
 docker push ghcr.io/<你的帳號>/mycloud:latest
 ```
 > **提示**：若使用自訂映像位址，匯入 Egg 後請至 Pterodactyl 管理後台該 Egg 的 **Docker Images** 欄位修改為您的映像位址；若僅在 Wings 主機本機建置，請確認 Wings 設定允許使用本機映像或將映像推送至 Registry。
@@ -204,7 +206,7 @@ docker push ghcr.io/<你的帳號>/mycloud:latest
 ## 8. 常見問題與排錯（FAQ）
 
 ### Q1：建立伺服器後拉取映像失敗（`pull access denied` 或 `manifest unknown`）
-- 官方 Egg 預設映像為 `ghcr.io/mycloud/mycloud:latest`。若尚未公開發佈或您部署的是自訂分支，請依「2.1 確認 Docker 映像檔來源」自行建置映像，並在 Pterodactyl Egg 的 **Docker Images** 中更新為您的映像名稱。
+- 官方 Egg 預設映像為 `ghcr.io/himservice/himcloud:latest`。請先確認 GitHub Actions 的 **Build and Publish Docker Image** 已執行成功，且該 GHCR 套件在 GitHub Package Settings 中已設為 **Public**；若部署自訂分支，請依「2.1 確認 Docker 映像檔來源」自行建置並在 Egg 的 **Docker Images** 更新為您的映像名稱。
 
 ### Q2：服務已能正常存取，但 Pterodactyl 介面一直停留在黃色「Starting」狀態
 - Pterodactyl 依據 Egg 設定的 Startup Done 訊息判斷是否啟動完成，預設值為 `HTTP 伺服器已開始監聽`。請檢查 Console 日誌是否為繁體中文輸出，以及 Egg 設定中的 `config.startup` 是否被意外清空。

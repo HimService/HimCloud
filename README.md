@@ -49,36 +49,81 @@
 - [備援 API、狀態與復原範例](docs/protection-api.md)，登入後也可開啟 /docs/api 的「節點備援與歷史版本」
 - [OpenAPI 規格](docs/openapi.yaml)
 
-## 快速開始（Windows / Linux）
+## 快速開始
 
-### 方式 A：All-in-One 單機快速啟動
+### 方式 1：Docker Compose 一鍵部署（最推薦，無須本機安裝 Go / Node.js）
+```bash
+git clone https://github.com/HimService/HimCloud.git mycloud
+cd mycloud
+docker compose up -d --build
+```
+等待建置完成後，開啟 `http://localhost:8080` 即可透過初始化安裝精靈建立首位管理員。
+
+---
+
+### 方式 2：從原始碼編譯與啟動（Windows / Linux）
+
+> [!IMPORTANT]
+> 本儲存庫僅包含乾淨原廠原始碼，**不包含**預先編譯的執行檔與前端靜態檔（`web/dist`）。  
+> 首次從原始碼啟動前，請先確認已安裝 **Go 1.26+** 與 **Node.js 20+（含 pnpm）**，並先建置前端再編譯後端（若直接從 GitHub Releases 下載打包好的發佈版，則可直接略過編譯步驟）。
+
+#### 步驟 1：建置前端（`web/dist`）
+```bash
+cd web
+corepack enable
+pnpm install --frozen-lockfile
+pnpm run build
+cd ..
+```
+
+#### 步驟 2：編譯後端（零 CGO）
+- **Windows (PowerShell)**：
 ```powershell
-cd E:\vs-code\mycloud
-.\dist\mycloud-windows-amd64.exe all-in-one
+$env:CGO_ENABLED = "0"
+go build -o dist/mycloud.exe ./cmd/mycloud
+go build -o dist/mycloud-panel.exe ./cmd/panel
+go build -o dist/mycloud-node.exe ./cmd/node
+go build -o dist/mycloud-sync.exe ./cmd/mycloud-sync
+```
+- **Linux / macOS**：
+```bash
+CGO_ENABLED=0 go build -o dist/mycloud ./cmd/mycloud
+CGO_ENABLED=0 go build -o dist/mycloud-panel ./cmd/panel
+CGO_ENABLED=0 go build -o dist/mycloud-node ./cmd/node
+CGO_ENABLED=0 go build -o dist/mycloud-sync ./cmd/mycloud-sync
+```
+
+#### 步驟 3A：All-in-One 單機快速啟動
+```powershell
+# Windows
+.\dist\mycloud.exe all-in-one
+
+# Linux / macOS
+./dist/mycloud all-in-one
 ```
 開啟 `http://localhost:8080` 即可透過初始化安裝精靈建立首位管理員。
 
-### 方式 B：獨立啟動 Panel 與 Node 並自動綁定（推薦多節點架構）
+#### 步驟 3B：獨立啟動 Panel 與 Node 並自動綁定（推薦多節點架構）
 1. **終端機 1 — 啟動獨立 Panel**：
 ```powershell
-cd E:\vs-code\mycloud
+# Windows (PowerShell)
 $env:APP_PORT = "8080"
-.\dist\mycloud-panel-windows-amd64.exe
+.\dist\mycloud-panel.exe
 ```
-（或複製 `config.panel.example.yaml` 並執行 `.\dist\mycloud-windows-amd64.exe panel -config config.panel.yaml`）
+（Linux 請改用 `APP_PORT=8080 ./dist/mycloud-panel`，或複製 `config.panel.example.yaml` 以 `mycloud panel -config config.panel.yaml` 啟動）
 
 2. 開啟 `http://localhost:8080` 完成初始化，前往「管理員面板 → 節點管理 → 新增外部節點」，設定節點名稱、地區、對外網址、資料面傳輸模式與容量上限，系統將彈出**30 分鐘有效的一次性綁定密鑰**，並提供 `node.yaml` / Docker 環境變數一鍵複製。
 
 3. **終端機 2 — 啟動獨立 Node 並主動回連 Panel**（不需重複填寫節點名稱、地區或容量上限）：
 ```powershell
-cd E:\vs-code\mycloud
+# Windows (PowerShell)
 $env:APP_PORT = "8081"
 $env:PANEL_URL = "http://localhost:8080"       # 支援 http:// 或 https://
 $env:PANEL_VIA_CLOUDFLARE = "false"            # 若連線至 Panel 經過 Cloudflare 請設為 true
 $env:NODE_ENROLLMENT_TOKEN = "<貼上剛剛產生的一次性密鑰>"
 $env:NODE_DB_PATH = "data-node1/node.db"
 $env:STORAGE_PATH = "storage-node1"
-.\dist\mycloud-node-windows-amd64.exe
+.\dist\mycloud-node.exe
 ```
 （也可複製 [config.node.example.yaml](config.node.example.yaml) 以 `-config config.node.yaml` 啟動；首次綁定成功後，長期憑證、節點專屬衍生簽章金鑰與完整設定會自動寫入 `node.db`。之後重啟即使環境變數中仍殘留舊密鑰，也會自動優先使用 `node.db` 憑證；日後在 Panel 修改節點設定亦會透過 WSS 即時熱推送至 Node。）
 
