@@ -58,6 +58,8 @@
               </span>
             </template>
           </div>
+          <!-- 開發者模式：直接在卡片上複製硬碟 ID，免去到設定頁查找 -->
+          <DevCopyChip v-if="devMode" class="mt-2" label="ID" :value="drive.id" />
         </div>
       </div>
 
@@ -119,6 +121,8 @@
 
 <script setup lang="ts">
 import UsageBar from "@/components/UsageBar.vue"
+import DevCopyChip from '@/components/dev/DevCopyChip.vue'
+import { useDeveloperMode } from '@/composables/useDeveloperMode'
 import { computed } from 'vue'
 import { HardDrive, Users, Server, Pencil, UserPlus, ChevronRight } from 'lucide-vue-next'
 import { formatBytes, type Drive } from '@/api/client'
@@ -152,6 +156,7 @@ const roleBadgeClass = computed(() => driveRoleBadgeClass(role.value))
 const ownerDisplay = computed(() => driveOwnerDisplay(props.drive))
 const canManage = computed(() => canManageDrive(props.drive, props.currentUserId, props.isSystemAdmin))
 const usagePercent = computed(() => driveUsagePercent(props.drive))
+const { enabled: devMode } = useDeveloperMode()
 
 
 </script>

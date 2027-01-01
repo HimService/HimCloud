@@ -319,6 +319,8 @@
       <button v-if="selectedIds.length===1" class="field" @click="detail=files.find(x=>x.id===selectedIds[0])||null">詳細資料</button>
       <button class="field ml-auto" @click="help=true">快捷鍵</button>
     </div>
+    <!-- 開發者模式：目前硬碟與資料夾的 ID / API 片段 -->
+    <DevInfoPanel v-if="selectedDriveId" :snippets="currentDevSnippets" />
     <div v-if="help" class="fixed inset-0 z-50 bg-black/30 grid place-items-center" @click="help=false"><section class="panel leading-9">
     <b>鍵盤快捷鍵</b><p>Ctrl + A / C / X / V　全選、複製檔案、剪下、貼上</p><p>Ctrl + Z　復原　 ·　Ctrl + Shift + N　新增資料夾</p><p>F2　重新命名　 ·　Delete　移至垃圾桶</p><p>Enter　開啟　 ·　空白鍵　預覽　 ·　Alt + ↑　上一層</p><p>Ctrl + K　搜尋　 ·　Esc　關閉</p></section></div>
     <aside v-if="detail" class="fixed right-0 inset-y-0 z-40 w-96 max-w-full bg-white dark:bg-slate-900 shadow-2xl p-6 overflow-auto space-y-4 text-sm break-all">
@@ -330,6 +332,7 @@
       <p v-if="detail.created_at">建立　{{new Date(detail.created_at).toLocaleString()}}</p>
       <p>更新　{{new Date(detail.updated_at).toLocaleString()}}</p>
       <p v-if="detail.sha256">SHA-256<br>{{detail.sha256}}</p>
+      <DevInfoPanel title="開發者資訊" :snippets="buildFileSnippets(origin, detail)" />
       <button class="field" @click="editTag(detail)">標籤　{{ux.prefs.tags[detail.id]||'新增'}}</button>
       <button v-if="!detail.is_dir" class="field ml-2" @click="openVersions(detail);detail=null">版本紀錄</button>
       <h3 class="font-semibold">近期活動</h3><p v-for="log in ux.logs.filter(l=>l.target_id===detail?.id)" :key="log.id">{{log.action}} · {{log.detail}}</p>
@@ -460,6 +463,7 @@
     >
       <button v-if="contextMenu.file.mime_type?.startsWith('audio/')||/\.(mp3|wav|ogg|flac|m4a)$/i.test(contextMenu.file.name)" class="block w-full text-left px-3.5 py-2" @click="player.add(contextMenu.file);closeContextMenu()">加入播放清單</button>
       <button class="block w-full text-left px-3.5 py-2" @click="detail=contextMenu.file;closeContextMenu()">詳細資料</button>
+      <button v-if="devMode" class="block w-full text-left px-3.5 py-2 font-mono text-blue-600 dark:text-blue-400" @click="copyDevId(contextMenu.file);closeContextMenu()">複製{{contextMenu.file.is_dir?'資料夾':'檔案'}} ID</button>
       <button class="block w-full text-left px-3.5 py-2" @click="ux.pin(contextMenu.file);closeContextMenu()">{{ux.prefs.pins.some(x=>x.id===contextMenu?.file.id)?'取消釘選':'釘選至首頁'}}</button>
       <button v-if="officeEnabled && canWriteCurrentDrive && !contextMenu.file.is_dir && /[.](docx?|xlsx?|pptx?|odt|ods|odp)$/i.test(contextMenu.file.name)" class="block w-full text-left px-3.5 py-2" @click="openOffice(contextMenu.file)">Office 線上編輯</button>
       <button class="block w-full text-left px-3.5 py-2" @click="editTag(contextMenu.file)">編輯標籤</button>
@@ -783,6 +787,9 @@ import FilePreviewModal from '@/components/FilePreviewModal.vue'
 import {usePlayer} from '@/stores/player'
 const player=usePlayer()
 import Thumb from '@/components/Thumb.vue'
+import DevInfoPanel from '@/components/dev/DevInfoPanel.vue'
+import { useDeveloperMode } from '@/composables/useDeveloperMode'
+import { buildDriveSnippets, buildFileSnippets, buildFolderSnippets } from '@/utils/developerSnippets'
 import {useExperience} from '@/stores/experience'
 import { nextTick,ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { getPluginsUIManifest, invokePluginAction, matchesMimePatterns, type UIFileAction } from '@/api/plugins'
@@ -875,6 +882,16 @@ const allDrives = computed(() => {
 })
 const selectedDriveId = ref('')
 const currentParentId = ref('')
+// 開發者模式：目前硬碟 + 所在資料夾的可複製片段（根目錄時只有硬碟片段）
+const origin = window.location.origin
+const { enabled: devMode } = useDeveloperMode()
+const currentDevSnippets = computed(() => [
+  ...buildDriveSnippets(origin, { id: selectedDriveId.value }),
+  ...buildFolderSnippets(origin, selectedDriveId.value, currentParentId.value),
+])
+async function copyDevId(f: FileItem) {
+  ux.notify((await copyToClipboard(f.id)) ? `已複製 ID：${f.id}` : '無法存取剪貼簿，請從詳細資料手動複製')
+}
 const breadcrumbs = ref<{ id: string; name: string }[]>([])
 const files = ref<FileItem[]>([])
 const selectedIds = ref<string[]>([])

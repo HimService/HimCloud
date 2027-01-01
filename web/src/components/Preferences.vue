@@ -101,6 +101,11 @@ onMounted(()=>void devices())
  <label><input type="checkbox" v-model="ux.prefs.showRecent"> 首頁顯示最近使用</label>
  <label><input type="checkbox" v-model="ux.prefs.audio"> 上傳完成提示音</label>
  <label><input type="checkbox" v-model="ux.prefs.alerts"> 未讀活動提醒</label>
+ <!-- 開發者模式：開啟後於硬碟卡片、檔案列表與詳細資料顯示可一鍵複製的 ID / API 片段 -->
+ <label class="sm:col-span-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 p-3">
+  <span class="flex items-center gap-2 font-medium"><input type="checkbox" v-model="ux.prefs.developerMode"> 開發者模式</span>
+  <small class="block mt-1 text-slate-500">開啟後，硬碟卡片、資料夾工具列、檔案詳細資料與右鍵選單會直接顯示硬碟 ID、資料夾 / 檔案 ID、WebDAV / S3 位址與 cURL 範例，點一下即可複製。範例使用 <code>$MYCLOUD_API_KEY</code> 佔位，不會帶出真實金鑰。</small>
+ </label>
  </fieldset>
  <div class="flex flex-wrap gap-2 items-center text-sm">首頁順序
  <div v-for="(s,i) in ux.prefs.order" :key="s" class="field flex gap-3"><button :disabled="i===0" @click="reorder(i,i-1)">←</button>{{s}}<button :disabled="i===2" @click="reorder(i,i+1)">→</button></div></div>

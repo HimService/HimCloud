@@ -5,7 +5,7 @@ import {useAuthStore} from './auth'
 export interface Entry {
  id:string;name:string;drive_id:string;parent_id:string;is_dir:boolean;size_bytes:number;mime_type:string;updated_at:string;created_at?:string;sha256?:string;is_starred:boolean;version_count:number
 }
-const initial=()=>({avatar:'',nickname:'',start:'/',view:'清單',sort:'名稱',theme:'default',recent:8,showDrives:true,showRecent:true,showPins:true,pins:[] as Entry[],tags:{} as Record<string,string>,folders:{} as Record<string,string>,read:'',history:[] as string[],alerts:true,locale:'zh-TW',zone:'Asia/Taipei',order:['我的硬碟','快速存取','最近使用'],audio:false,dismissed:[] as string[]})
+const initial=()=>({avatar:'',nickname:'',start:'/',view:'清單',sort:'名稱',theme:'default',recent:8,showDrives:true,showRecent:true,showPins:true,pins:[] as Entry[],tags:{} as Record<string,string>,folders:{} as Record<string,string>,read:'',history:[] as string[],alerts:true,locale:'zh-TW',zone:'Asia/Taipei',order:['我的硬碟','快速存取','最近使用'],audio:false,dismissed:[] as string[],developerMode:false})
 export const useExperience=defineStore('experience',()=>{
  const auth=useAuthStore()
  const prefs=ref(initial()), logs=ref<AuditLog[]>([]),ready=ref(false)
