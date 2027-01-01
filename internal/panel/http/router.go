@@ -70,6 +70,7 @@ type Server struct {
 	pluginMgr      *plugins.Manager
 	updaterSvc     *updater.Service
 	turnstile      security.TurnstileVerifier
+	appAPILimiter  *appAPIRateLimiter
 	localNodeSvc   *nodesvc.Service
 	nodeRouter     chi.Router // 僅 All-in-One 模式不為 nil
 	onFactoryReset func()
@@ -113,8 +114,9 @@ func NewServer(
 		autoSvc:      autoSvc,
 		featMgr:      features.NewManager(store),
 		mailSender:   mailer.NewSMTPSender(),
-		turnstile:    security.NewTurnstileVerifier("", nil),
-		localNodeSvc: localNodeSvc,
+		turnstile:     security.NewTurnstileVerifier("", nil),
+		appAPILimiter: newAppAPIRateLimiter(),
+		localNodeSvc:  localNodeSvc,
 		nodeRouter:   nodeRouter,
 		logger:       logger,
 	}
@@ -249,6 +251,9 @@ func (s *Server) Router() http.Handler {
 	// WOPI Office 線上協作端點（受管理後台 wopi_enabled 開關控管）
 	wopiHandler := wopi.NewHandler(s.fullStore, s.featMgr, s.cfg.Security.SigningSecret)
 	s.bindOffice(r, wopiHandler)
+
+	// 對外開發者 Application API（/api/application/v1/*，受後台開關與 mca_ 金鑰保護）
+	s.mountApplicationAPI(r)
 
 	// 插件壓縮包上傳端點（獨立 50 MiB 上限，避免放寬一般 REST API 的 6 MiB 防 DoS 限制）
 	r.Group(func(plugInstall chi.Router) {
@@ -480,6 +485,14 @@ func (s *Server) Router() http.Handler {
 				adm.Get("/plugins/{id}/logs", s.handleAdminPluginLogs)
 				adm.Post("/plugins/{id}/ping", s.handleAdminPingPlugin)
 				adm.Delete("/plugins/{id}", s.handleAdminUninstallPlugin)
+
+				// 對外開發者 Application API 開關與金鑰管理
+				adm.Get("/application-api/settings", s.handleAdminGetApplicationAPISettings)
+				adm.Put("/application-api/settings", s.handleAdminSaveApplicationAPISettings)
+				adm.Get("/application-api/keys", s.handleAdminListApplicationAPIKeys)
+				adm.Post("/application-api/keys", s.handleAdminCreateApplicationAPIKey)
+				adm.Patch("/application-api/keys/{id}", s.handleAdminUpdateApplicationAPIKey)
+				adm.Delete("/application-api/keys/{id}", s.handleAdminDeleteApplicationAPIKey)
 			})
 		})
 	})

@@ -589,6 +589,23 @@ func UserFromContext(ctx context.Context) *domain.User {
 	return u
 }
 
+// WithApplicationActor 為已通過 Application API 金鑰驗證的請求注入稽核用虛擬管理員身分，
+// 使現有管理端點可重用同一套業務邏輯與稽核日誌機制，同時標記來源為應用程式金鑰。
+func WithApplicationActor(ctx context.Context, key *domain.ApplicationAPIKey) context.Context {
+	if key == nil {
+		return ctx
+	}
+	actor := &domain.User{
+		ID:       "app:" + key.ID,
+		Username: "app:" + key.Name,
+		Role:     domain.RoleAdmin,
+		IsActive: true,
+	}
+	ctx = context.WithValue(ctx, ctxUserKey, actor)
+	ctx = context.WithValue(ctx, ctxAuthMethodKey, "application_api")
+	return ctx
+}
+
 // ExtractClientIP 安全取得來源 IP（預設僅回傳 RemoteAddr，避免未設定 TrustedProxies 時遭客戶端標頭偽造）。
 func ExtractClientIP(r *http.Request) string {
 	return netutil.RemoteAddrIP(r.RemoteAddr)

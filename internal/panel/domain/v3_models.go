@@ -130,4 +130,6 @@ type FullStore interface {
 	V6Store
 	// Panel 插件系統持久化介面（插件啟停、權限核准、設定與隔離 KV）
 	PluginStore
+	// Application API 應用程式金鑰持久化介面（供外部開發者與系統串接）
+	ApplicationAPIStore
 }

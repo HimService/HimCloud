@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {useRoute} from 'vue-router'
 import AnnouncementBar from "@/components/AnnouncementBar.vue"
-import {ArrowLeft,Cloud,LayoutDashboard,Server,Users,Layers,Megaphone,Palette,Puzzle,SlidersHorizontal,RefreshCw} from 'lucide-vue-next'
+import {ArrowLeft,Cloud,LayoutDashboard,Server,Users,Layers,Megaphone,Palette,Puzzle,SlidersHorizontal,RefreshCw,Terminal} from 'lucide-vue-next'
 import {brand} from '@/branding'
 const route = useRoute()
 const links=[
@@ -10,6 +10,7 @@ const links=[
   {to:'/admin/users',title:'使用者管理',icon:Users},
   {to:'/admin/plans',title:'方案管理',icon:Layers},
   {to:'/admin/features',title:'功能與限制',icon:SlidersHorizontal},
+  {to:'/admin/application-api',title:'開發者 API',icon:Terminal},
   {to:'/admin/plugins',title:'插件管理',icon:Puzzle},
   {to:'/admin/announcements',title:'公告管理',icon:Megaphone},
   {to:'/admin/branding',title:'品牌與外觀',icon:Palette},

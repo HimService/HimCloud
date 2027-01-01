@@ -178,6 +178,14 @@ type CloudflareSettings struct {
 	TurnstileProtectShare    bool     `json:"turnstile_protect_share"`
 }
 
+// ApplicationAPISettings 控制對外開發者 Application API 模式開關、公開文件與安全限流。
+type ApplicationAPISettings struct {
+	Enabled            bool `json:"enabled"`
+	PublicDocsEnabled  bool `json:"public_docs_enabled"`
+	RateLimitPerMinute int  `json:"rate_limit_per_minute"`
+	RequireIPWhitelist bool `json:"require_ip_whitelist"`
+}
+
 // Settings 聚合所有可由管理員後台即時開關與限制的功能設定。
 type Settings struct {
 	Registration   RegistrationSettings    `json:"registration"`
@@ -196,6 +204,7 @@ type Settings struct {
 	Integrations   IntegrationSettings     `json:"integrations"`
 	Storage        AdvancedStorageSettings `json:"storage"`
 	Cloudflare     CloudflareSettings      `json:"cloudflare"`
+	ApplicationAPI ApplicationAPISettings  `json:"application_api"`
 }
 
 // PublicSettings 為公開給前端登入／導覽列使用的非敏感功能開關子集。
@@ -227,8 +236,10 @@ type PublicSettings struct {
 	TurnstileSiteKey          string `json:"turnstile_site_key,omitempty"`
 	TurnstileProtectLogin     bool   `json:"turnstile_protect_login"`
 	TurnstileProtectRegister  bool   `json:"turnstile_protect_register"`
-	TurnstileProtectForgot    bool   `json:"turnstile_protect_forgot"`
-	TurnstileProtectShare     bool   `json:"turnstile_protect_share"`
+	TurnstileProtectForgot   bool `json:"turnstile_protect_forgot"`
+	TurnstileProtectShare    bool `json:"turnstile_protect_share"`
+	ApplicationAPIEnabled    bool `json:"application_api_enabled"`
+	ApplicationAPIPublicDocs bool `json:"application_api_public_docs"`
 }
 
 // DefaultSettings 回傳安全保守的系統預設開關。
@@ -335,6 +346,12 @@ func DefaultSettings() Settings {
 			TurnstileProtectForgot:   true,
 			TurnstileProtectShare:    false,
 		},
+		ApplicationAPI: ApplicationAPISettings{
+			Enabled:            false,
+			PublicDocsEnabled:  false,
+			RateLimitPerMinute: 120,
+			RequireIPWhitelist: false,
+		},
 	}
 }
 
@@ -368,8 +385,10 @@ func (s Settings) Public() PublicSettings {
 		TurnstileSiteKey:          strings.TrimSpace(s.Cloudflare.TurnstileSiteKey),
 		TurnstileProtectLogin:     s.Cloudflare.TurnstileProtectLogin,
 		TurnstileProtectRegister:  s.Cloudflare.TurnstileProtectRegister,
-		TurnstileProtectForgot:    s.Cloudflare.TurnstileProtectForgot,
-		TurnstileProtectShare:     s.Cloudflare.TurnstileProtectShare,
+		TurnstileProtectForgot:   s.Cloudflare.TurnstileProtectForgot,
+		TurnstileProtectShare:    s.Cloudflare.TurnstileProtectShare,
+		ApplicationAPIEnabled:    s.ApplicationAPI.Enabled,
+		ApplicationAPIPublicDocs: s.ApplicationAPI.PublicDocsEnabled,
 	}
 }
 
@@ -545,6 +564,14 @@ func (s *Settings) NormalizeAndValidate() error {
 	s.Cloudflare.ExtraTrustedProxies = cleanProxies
 	if s.Cloudflare.TurnstileEnabled && (s.Cloudflare.TurnstileSiteKey == "" || s.Cloudflare.TurnstileSecretKey == "") {
 		return errors.New("啟用 Cloudflare Turnstile 時必須填寫 Site Key 與 Secret Key")
+	}
+
+	// Application API 限流邊界正規化（0 代表不限流，上限 6000 req/min）
+	if s.ApplicationAPI.RateLimitPerMinute < 0 {
+		return errors.New("Application API 每分鐘限流不可為負數")
+	}
+	if s.ApplicationAPI.RateLimitPerMinute > 6000 {
+		return errors.New("Application API 每分鐘限流不可超過 6000")
 	}
 	return nil
 }

@@ -147,6 +147,12 @@ export function createDefaultFeatureSettings(): FeatureSettings {
       turnstile_protect_forgot: true,
       turnstile_protect_share: false,
     },
+    application_api: {
+      enabled: false,
+      public_docs_enabled: false,
+      rate_limit_per_minute: 120,
+      require_ip_whitelist: false,
+    },
   }
 }
 
@@ -174,6 +180,7 @@ export function normalizeFeatureSettings(raw?: Partial<FeatureSettings> | null):
     integrations: { ...defaults.integrations, ...(raw.integrations || {}) },
     storage: { ...defaults.storage, ...(raw.storage || {}) },
     cloudflare: { ...defaults.cloudflare, ...(raw.cloudflare || {}) },
+    application_api: { ...defaults.application_api, ...(raw.application_api || {}) },
   }
 }
 

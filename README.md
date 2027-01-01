@@ -244,6 +244,7 @@ go build -o dist/mycloud-linux-arm64 ./cmd/mycloud
 - Cloudflare 免費隧道強化指南（分段續傳與真實 IP 診斷）：[docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md)
 - Pterodactyl 面板部署教學：[docs/pterodactyl.md](docs/pterodactyl.md)
 - 系統架構文件：[docs/architecture.md](docs/architecture.md)
+- 對外開發者 Application API 指南：[docs/application-api.md](docs/application-api.md)（網頁版互動文件：`/docs/developer`）
 - Panel 插件系統開發與管理指南：[docs/plugins.md](docs/plugins.md)
 - 跨平台手機 App 開發與打包指南：[docs/mobile.md](docs/mobile.md)（另見 [mobile/README.md](mobile/README.md)）
 - Windows 原生桌面客戶端指南：[desktop/app/README.md](desktop/app/README.md)

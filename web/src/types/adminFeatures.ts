@@ -136,6 +136,12 @@ export interface FeatureSettings {
     turnstile_protect_forgot: boolean
     turnstile_protect_share: boolean
   }
+  application_api: {
+    enabled: boolean
+    public_docs_enabled: boolean
+    rate_limit_per_minute: number
+    require_ip_whitelist: boolean
+  }
 }
 
 export type FeatureSectionKey = keyof FeatureSettings

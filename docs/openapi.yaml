@@ -8,6 +8,7 @@ info:
     ### 認證方式
     - **Panel 瀏覽器操作**：HttpOnly Session Cookie (`mycloud_session`) + 寫入型請求強制驗證 `X-CSRF-Token`。
     - **程式／腳本／桌面同步**：`Authorization: Bearer mc_<key>` 個人 API Key（支援 Scopes：`read` / `write` / `sync` / `webdav` / `s3`、限定硬碟與到期日，免 CSRF）。
+    - **外部系統／開發者 Application API**：`Authorization: Bearer mca_<key>` 管理級應用程式金鑰（獨立路徑 `/api/application/v1/*`，須於後台 `/admin/application-api` 開啟 API 模式，支援細粒度 Scopes、IP/CIDR 白名單與每分鐘限流，網頁文件見 `/docs/developer`）。
     - **Node 分片上傳**：短效 `Authorization: Bearer <upload_token>`（預設 5 分鐘，可透過 `/refresh-token` 續簽）。
     - **Node 下載與線上預覽**：短效 Signed URL（`?token=...`，一般下載 5 分鐘／圖片預覽 10 分鐘／影音串流 30 分鐘）。
     - **WebDAV**：HTTP Basic Auth（帳號任填，密碼為具備 `webdav` 權限之 `mc_...` 個人 API Key）。

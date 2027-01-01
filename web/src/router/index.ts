@@ -47,6 +47,12 @@ const router = createRouter({
       meta: { public: true },
     },
     {
+      path: '/docs/developer',
+      name: 'developer-docs',
+      component: () => import('@/views/DeveloperDocsView.vue'),
+      meta: { public: true },
+    },
+    {
       path: '/',
       component: () => import('@/layouts/AppLayout.vue'),
       children: [
@@ -171,6 +177,12 @@ const router = createRouter({
           path: 'features/:featureKey',
           name: 'admin-feature-detail',
           component: () => import('@/views/admin/AdminFeatureDetailView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
+          path: 'application-api',
+          name: 'admin-application-api',
+          component: () => import('@/views/admin/AdminApplicationApiView.vue'),
           meta: { requiresAdmin: true },
         },
         {
