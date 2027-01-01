@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-# 階段 1：建置 Vue 3 + TypeScript 前端
-FROM node:20-slim AS web-builder
+# 階段 1：建置 Vue 3 + TypeScript 前端（使用宿主持機原生架構建置靜態檔，避免 QEMU 模擬拖慢數十倍）
+FROM --platform=$BUILDPLATFORM node:20-slim AS web-builder
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 COPY web/package.json web/pnpm-lock.yaml* web/.npmrc* ./
@@ -9,8 +9,8 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
 
-# 階段 2：建置零 CGO 的 Go 單一執行檔（支援 linux/amd64 與 linux/arm64）
-FROM golang:1.26-bookworm AS go-builder
+# 階段 2：建置零 CGO 的 Go 單一執行檔（使用原生 Go 交叉編譯支援 linux/amd64 與 linux/arm64，免 QEMU 模擬）
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS go-builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 WORKDIR /src
