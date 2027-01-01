@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import {useRoute} from 'vue-router'
 import AnnouncementBar from "@/components/AnnouncementBar.vue"
 import {ArrowLeft,Cloud,LayoutDashboard,Server,Users,Layers,Megaphone,Palette,Puzzle,SlidersHorizontal,RefreshCw} from 'lucide-vue-next'
 import {brand} from '@/branding'
+const route = useRoute()
 const links=[
-  {to:'/admin',title:'系統總覽',icon:LayoutDashboard},
+  {to:'/admin',title:'系統總覽',icon:LayoutDashboard,exact:true},
   {to:'/admin/nodes',title:'節點管理',icon:Server},
   {to:'/admin/users',title:'使用者管理',icon:Users},
   {to:'/admin/plans',title:'方案管理',icon:Layers},
@@ -13,6 +15,10 @@ const links=[
   {to:'/admin/branding',title:'品牌與外觀',icon:Palette},
   {to:'/admin/updates',title:'系統更新',icon:RefreshCw},
 ]
+function isLinkActive(link:{to:string;exact?:boolean}):boolean{
+  if(link.exact)return route.path===link.to
+  return route.path===link.to||route.path.startsWith(`${link.to}/`)
+}
 </script>
 <template>
   <div class="min-h-screen lg:flex">
@@ -23,7 +29,7 @@ const links=[
         <div class="min-w-0"><div class="font-bold truncate text-white">{{ brand.name }}</div><div class="text-xs text-slate-400">管理員面板</div></div>
       </div>
       <nav class="flex lg:flex-col overflow-auto gap-1">
-        <RouterLink v-for="link in links" :key="link.to" :to="link.to" exact-active-class="bg-blue-600 text-white" class="flex shrink-0 gap-3 items-center text-sm rounded-lg p-3 hover:bg-white/10">
+        <RouterLink v-for="link in links" :key="link.to" :to="link.to" :class="isLinkActive(link) ? 'bg-blue-600 text-white' : 'hover:bg-white/10'" class="flex shrink-0 gap-3 items-center text-sm rounded-lg p-3">
           <component :is="link.icon" class="size-4"/>{{ link.title }}
         </RouterLink>
       </nav>

@@ -157,6 +157,12 @@ const router = createRouter({
           meta: { requiresAdmin: true },
         },
         {
+          path: 'features/:featureKey',
+          name: 'admin-feature-detail',
+          component: () => import('@/views/admin/AdminFeatureDetailView.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'plugins',
           name: 'admin-plugins',
           component: () => import('@/views/admin/AdminPluginsView.vue'),
