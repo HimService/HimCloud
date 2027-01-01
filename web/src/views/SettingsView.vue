@@ -5,7 +5,7 @@
       <nav class="pref-nav" aria-label="設定分類">
         <template v-for="item in sections" :key="item.id">
           <small v-if="item.group">{{item.group}}</small>
-          <button v-if="(item.id !== 'apps' || !desktop) && (item.id !== 'traffic' || usage)"
+          <button v-if="(item.id !== 'apps' || !desktop) && (item.id !== 'traffic' || usage) && (item.id !== 'redeem' || redeemEnabled)"
             type="button" :class="'jump-'+item.id" :aria-current="activeSection===item.id ? 'location' : undefined"
             @click="jump(item.id)"><component :is="item.icon"/>{{ item.title }}</button>
         </template>
@@ -116,6 +116,7 @@
         </div>
 
         <PersonalHistory />
+        <RedeemCodePanel v-if="redeemEnabled" />
         <!-- 本月流量統計 -->
         <div v-if="usage" id="pref-traffic" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -263,14 +264,16 @@
 
 <script setup lang="ts">
 import PersonalHistory from "@/components/PersonalHistory.vue"
+import RedeemCodePanel from "@/components/RedeemCodePanel.vue"
 const desktop = navigator.userAgent.includes("MyCloudDesktop/")
 import Preferences from "@/components/Preferences.vue"
 import { ref, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BookOpen, UserRound, Palette, Globe, Bell, CodeXml, LockKeyhole, Monitor, ShieldCheck,
-  History, ChartColumn, KeyRound, Link2, Laptop, ArrowUpFromLine, ArrowDownToLine } from 'lucide-vue-next'
+  History, Gift, ChartColumn, KeyRound, Link2, Laptop, ArrowUpFromLine, ArrowDownToLine } from 'lucide-vue-next'
 import { onUnmounted } from 'vue'
 import { apiRequest, formatBytes } from '@/api/client'
+import { fetchRedeemFeatureEnabled } from '@/api/redeem'
 import { useAuthStore } from '@/stores/auth'
 import { useConfirm } from '@/composables/useConfirm'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -314,6 +317,7 @@ const message = ref('')
 const errorMsg = ref('')
 
 const usage = ref<{ month: string; upload_bytes: number; download_bytes: number } | null>(null)
+const redeemEnabled = ref(false)
 const apiKeys = ref<APIKeyItem[]>([])
 const newKeyName = ref('')
 const newKeyScopes = ref<string[]>([])
@@ -329,15 +333,17 @@ const createdRawKey = ref('')
 
 async function load() {
   try {
-    const [totpRes, keysRes, usageRes] = await Promise.all([
+    const [totpRes, keysRes, usageRes, isRedeemEnabled] = await Promise.all([
       apiRequest<{ enabled: boolean; recovery_codes_remaining?: number }>('/api/v1/auth/totp/status'),
       apiRequest<{ api_keys: APIKeyItem[] }>('/api/v1/api-keys'),
       apiRequest<{ month: string; upload_bytes: number; download_bytes: number }>('/api/v1/usage/monthly'),
+      fetchRedeemFeatureEnabled().catch(() => false),
     ])
     enabled.value = totpRes.enabled
     recoveryRemaining.value = totpRes.recovery_codes_remaining || 0
     apiKeys.value = keysRes.api_keys || []
     usage.value = usageRes
+    redeemEnabled.value = isRedeemEnabled
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '載入個人設定失敗'
   }
@@ -482,6 +488,7 @@ const sections = [
   { id: 'devices', title: '登入裝置', icon: Monitor },
   { id: 'totp', title: '雙因素驗證', icon: ShieldCheck },
   { id: 'history', title: '歷史版本', icon: History, group: '儲存與資料' },
+  { id: 'redeem', title: '兌換碼', icon: Gift },
   { id: 'traffic', title: '流量統計', icon: ChartColumn },
   { id: 'keys', title: 'API 金鑰', icon: KeyRound, group: '進階' },
   { id: 'connections', title: '外部連線', icon: Link2 },

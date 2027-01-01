@@ -53,7 +53,7 @@
 .pref-nav button:hover { background:var(--subtle) }
 .pref-nav button[aria-current] { color:var(--ink); background:var(--tint); font-weight:600 }
 .settings-grid:not(:has(#pref-history)) .jump-history,
-.settings-grid:not(:has(#pref-history,#pref-traffic)) small:has(+ .jump-history) { display:none }
+.settings-grid:not(:has(#pref-history,#pref-redeem,#pref-traffic)) small:has(+ .jump-history) { display:none }
 .pref-content { display:grid; grid-template-columns:minmax(0,1fr); gap:20px }
 .pref-content [id^="pref-"] { scroll-margin-top:108px }
 .pref-content .panel, #pref-traffic > div {
