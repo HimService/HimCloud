@@ -10,6 +10,28 @@
       </div>
 
       <div class="flex items-center gap-3 flex-wrap">
+        <div
+          v-if="writableDrives.length > 0"
+          class="flex items-center gap-2"
+        >
+          <select
+            v-if="writableDrives.length > 1"
+            v-model="quickUploadDriveId"
+            aria-label="快速上傳目標硬碟"
+            class="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option v-for="d in writableDrives" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+          <label
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer shadow-sm transition-colors"
+            title="直接選擇檔案上傳至硬碟"
+          >
+            <Upload class="w-4 h-4" />
+            <span>快速上傳</span>
+            <input type="file" multiple class="hidden" @change="onQuickUploadChange" />
+          </label>
+        </div>
+
         <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2">
           <span>我的硬碟 <strong class="text-slate-800 dark:text-slate-100">{{ ownDrives.length }}</strong></span>
           <span class="text-slate-300 dark:text-slate-700">|</span>
@@ -116,11 +138,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { HardDrive, Users, Search, X } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { HardDrive, Users, Search, X, Upload } from 'lucide-vue-next'
 import type { Drive } from '@/api/client'
 import DriveCard from '@/components/DriveCard.vue'
-import { groupDrivesByCategory } from '@/utils/driveMeta'
+import { canWriteDrive, groupDrivesByCategory } from '@/utils/driveMeta'
 
 const props = defineProps<{
   ownDrives: Drive[]
@@ -129,10 +151,11 @@ const props = defineProps<{
   isSystemAdmin?: boolean
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   open: [drive: Drive]
   rename: [drive: Drive]
   members: [drive: Drive]
+  'quick-upload': [payload: { drive: Drive; files: File[] }]
 }>()
 
 const filterQuery = ref('')
@@ -140,4 +163,39 @@ const filterQuery = ref('')
 const grouped = computed(() =>
   groupDrivesByCategory(props.ownDrives, props.sharedDrives, props.currentUserId, filterQuery.value),
 )
+
+const writableDrives = computed(() => {
+  const seen = new Set<string>()
+  const list: Drive[] = []
+  for (const d of [...props.ownDrives, ...props.sharedDrives]) {
+    if (seen.has(d.id)) continue
+    seen.add(d.id)
+    if (canWriteDrive(d, props.currentUserId, props.isSystemAdmin)) {
+      list.push(d)
+    }
+  }
+  return list
+})
+
+const quickUploadDriveId = ref('')
+
+watch(
+  writableDrives,
+  (list) => {
+    if (!list.some((d) => d.id === quickUploadDriveId.value)) {
+      quickUploadDriveId.value = list[0]?.id || ''
+    }
+  },
+  { immediate: true },
+)
+
+function onQuickUploadChange(e: Event) {
+  const input = e.target as HTMLInputElement | null
+  const picked = input?.files ? Array.from(input.files) : []
+  if (input) input.value = ''
+  if (!picked.length) return
+  const target = writableDrives.value.find((d) => d.id === quickUploadDriveId.value) || writableDrives.value[0]
+  if (!target) return
+  emit('quick-upload', { drive: target, files: picked })
+}
 </script>

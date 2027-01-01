@@ -46,7 +46,7 @@ onMounted(async()=>{
  <p v-else-if="!loading" class="panel">尚未分配個人硬碟。可從共用硬碟查看已授權的空間。</p>
  <div class="flex flex-col gap-8">
  <section v-if="ux.prefs.showDrives" :style="{order:ux.prefs.order.indexOf('我的硬碟')}">
- <div class="flex justify-between items-center mb-4"><h2 class="section-title">我的硬碟</h2><RouterLink to="/drives" class="text-sm text-blue-500">管理硬碟 →</RouterLink></div>
+ <div class="flex justify-between items-center mb-4"><h2 class="section-title">我的硬碟</h2><RouterLink :to="{name:'drives',query:{overview:'1'}}" class="text-sm text-blue-500">管理硬碟 →</RouterLink></div>
  <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
  <RouterLink v-for="d in auth.drives" :key="d.id" :to="'/drives/'+d.id" class="panel hover:border-blue-500">
  <div class="flex items-center gap-3"><HardDrive class="size-10 rounded-xl p-2 bg-blue-50 text-blue-600"/><b class="truncate">{{d.name}}</b>

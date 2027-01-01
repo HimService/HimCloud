@@ -15,6 +15,7 @@
       @open="openDrive"
       @rename="openRenameModal"
       @members="openMembersModalForDrive"
+      @quick-upload="handleOverviewQuickUpload"
     />
 
     <!-- 單一硬碟檔案瀏覽器 -->
@@ -1277,20 +1278,41 @@ async function batchState(drive:string,ids:string[],trash:boolean){
 function undoTrash(ids:string[],drive=selectedDriveId.value){
  ux.notify('已將 '+ids.length+' 個項目移至垃圾桶',async()=>{for(let i=0;i<ids.length;i+=10000)await batchState(drive,ids.slice(i,i+10000),false);await loadFiles()})
 }
-async function loadFiles() {
-  if (!mounted||!selectedDriveId.value) return
-  const id=++loadID
-  loading.value=true
-  inSearchMode.value=false
-  selectedIds.value=[]
-  try{
-   const res=await apiRequest<{files:FileItem[]}>('/api/v1/drives/'+selectedDriveId.value+'/files?parent_id='+encodeURIComponent(currentParentId.value))
-   if(id!==loadID)return
-   files.value=res.files||[]
-   scrollY.value=Math.min(scrollY.value,Math.max(0,files.value.length-1)*rowHeight.value)
-   page.value=Math.min(page.value,Math.max(0,Math.ceil(files.value.length/60)-1))
-  }catch(e){if(id===loadID){files.value=[];actionError.value=String(e)}}
-  finally{if(id===loadID){loading.value=false;await nextTick();if(viewport.value)viewport.value.scrollTop=scrollY.value}}
+async function loadFiles(opts?: { silent?: boolean }) {
+  if (!mounted || !selectedDriveId.value) return
+  const silent = Boolean(opts?.silent)
+  if (silent && inSearchMode.value) return
+  const id = ++loadID
+  if (!silent) {
+    loading.value = true
+    inSearchMode.value = false
+    selectedIds.value = []
+  }
+  try {
+    const res = await apiRequest<{ files: FileItem[] }>(
+      '/api/v1/drives/' + selectedDriveId.value + '/files?parent_id=' + encodeURIComponent(currentParentId.value),
+    )
+    if (id !== loadID) return
+    const nextFiles = res.files || []
+    files.value = nextFiles
+    if (silent && selectedIds.value.length > 0) {
+      const validIds = new Set(nextFiles.map((f) => f.id))
+      selectedIds.value = selectedIds.value.filter((sid) => validIds.has(sid))
+    }
+    scrollY.value = Math.min(scrollY.value, Math.max(0, files.value.length - 1) * rowHeight.value)
+    page.value = Math.min(page.value, Math.max(0, Math.ceil(files.value.length / 60) - 1))
+  } catch (e) {
+    if (id === loadID && !silent) {
+      files.value = []
+      actionError.value = String(e)
+    }
+  } finally {
+    if (id === loadID && !silent) {
+      loading.value = false
+      await nextTick()
+      if (viewport.value) viewport.value.scrollTop = scrollY.value
+    }
+  }
 }
 async function runSearch(){
  if(searchQuery.value.trim())await router.push({path:'/search',query:{q:searchQuery.value.trim()}})
@@ -2008,7 +2030,14 @@ function switchDrive(driveId: string) {
 }
 
 function goToOverview() {
-  void router.push({ name: 'drives' })
+  void router.push({ name: 'drives', query: { overview: '1' } })
+}
+
+function handleOverviewQuickUpload(payload: { drive: Drive; files: File[] }) {
+  if (!payload.files.length) return
+  // 先送入全域上傳佇列（不受 route.name 切換重新掛載影響），再導向該硬碟根目錄檢視進度
+  void transfers.enqueueFiles(payload.drive.id, '', payload.files)
+  void router.push({ name: 'drive-detail', params: { driveId: payload.drive.id } })
 }
 
 function openRenameModal(drive: Drive) {
@@ -2181,6 +2210,11 @@ function onKeyDown(e: KeyboardEvent) {
 async function syncRouteDrive() {
   const param = typeof route.params.driveId === 'string' ? route.params.driveId : ''
   if (!param) {
+    // 當使用者直接點擊「我的硬碟」且僅有單一可用硬碟時，自動進入該硬碟以便直接上傳與瀏覽
+    if (route.query.overview !== '1' && allDrives.value.length === 1) {
+      await router.replace({ name: 'drive-detail', params: { driveId: allDrives.value[0].id } })
+      return
+    }
     selectedDriveId.value = ''
     currentParentId.value = ''
     breadcrumbs.value = []
@@ -2278,7 +2312,11 @@ onMounted(async () => {
     if(action==='upload'||action==='directory'||action==='camera')picker.value=action
   }
   transfers.onAnyCompleted = () => {
-    if(selectedDriveId.value){clearTimeout(refreshTimer);refreshTimer=window.setTimeout(()=>void loadFiles(),350)}
+    if (selectedDriveId.value) {
+      clearTimeout(refreshTimer)
+      // 背景靜默刷新 + 防抖，避免批次上傳時每個檔案完成都閃爍「正在讀取資料夾…」
+      refreshTimer = window.setTimeout(() => void loadFiles({ silent: true }), 500)
+    }
   }
 })
 
