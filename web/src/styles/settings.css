@@ -161,7 +161,7 @@
 .pref-empty { color:var(--muted); text-align:center; font-size:14px }
 .pref-content .traffic-icon { float:right }
 #pref-traffic > div:last-child .traffic-icon { color:#047857; background:#d1fae5 }
-.pref-content .key-form label {
+.pref-content .key-form label:has(input[type=checkbox]) {
   padding:6px 10px;
   border:1px solid var(--line);
   border-radius:9px;

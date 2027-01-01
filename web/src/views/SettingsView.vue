@@ -145,22 +145,30 @@
           </div>
 
           <form class="key-form space-y-3" @submit.prevent="createKey">
-            <div class="flex flex-wrap gap-2">
-              <input
-                v-model="newKeyName"
-                type="text"
-                required
-                placeholder="例如：Windows 桌面同步 / Minecraft 備份"
-                class="flex-1 min-w-[200px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
-              />
-              <input
-                v-model.number="newKeyExpireDays"
-                type="number"
-                min="0"
-                placeholder="有效天數（0 永不過期）"
-                class="w-44 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
-              />
-              <button type="submit" :disabled="creatingKey" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium">
+            <div class="flex flex-wrap items-end gap-3">
+              <div class="flex-[1_1_220px]">
+                <label for="api-key-name" class="block mb-1.5 text-sm font-medium">金鑰名稱</label>
+                <input
+                  id="api-key-name"
+                  v-model="newKeyName"
+                  type="text"
+                  required
+                  placeholder="例如：Windows 桌面同步 / Minecraft 備份"
+                  class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+              </div>
+              <div class="flex-[1_1_200px] sm:max-w-56">
+                <label for="api-key-days" class="block mb-1.5 text-sm font-medium">有效天數（0 代表永不過期）</label>
+                <input
+                  id="api-key-days"
+                  v-model.number="newKeyExpireDays"
+                  type="number"
+                  min="0"
+                  placeholder="有效天數（0 永不過期）"
+                  class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                />
+              </div>
+              <button type="submit" :disabled="creatingKey" class="min-h-10 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium">
                 {{ creatingKey ? '建立中...' : '建立金鑰' }}
               </button>
             </div>

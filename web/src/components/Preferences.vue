@@ -98,7 +98,17 @@ onMounted(()=>void devices())
  <fieldset :disabled="!ux.ready" class="grid gap-4 sm:grid-cols-2 text-sm" @change="ux.save()">
 
  <label>顯示名稱<input class="field" v-model="ux.prefs.nickname" maxlength="32" :placeholder="auth.user?.username"></label>
- <label>登入後開啟<select v-model="ux.prefs.start" class="field"><option value="/">首頁</option><option value="/drives">我的硬碟</option><option v-for="d in auth.drives" :key="d.id" :value="'/drives/'+d.id">{{d.name}}</option></select></label>
+ <label>登入後開啟
+  <select v-model="ux.prefs.start" class="field">
+   <optgroup label="頁面">
+    <option value="/">首頁</option>
+    <option value="/drives">我的硬碟（總覽）</option>
+   </optgroup>
+   <optgroup v-if="auth.drives.length" label="指定硬碟">
+    <option v-for="d in auth.drives" :key="d.id" :value="'/drives/'+d.id">硬碟：{{ d.name }}</option>
+   </optgroup>
+  </select>
+ </label>
  <h2 id="pref-appearance"><Palette />外觀與介面</h2>
  <label>外觀<select v-model="ux.prefs.theme" class="field"><option value="default">預設</option><option value="light">淺色</option><option value="dark">深色</option><option value="system">跟隨系統</option></select></label>
  <label>最近使用筆數<select v-model="ux.prefs.recent" class="field"><option v-for="n in [4,8,12,20,30]" :key="n" :value="n">{{n}}</option></select></label>
