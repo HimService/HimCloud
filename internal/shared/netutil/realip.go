@@ -115,6 +115,30 @@ func (r *RealIPResolver) UpdateDynamicRules(trustLocalCloudflared, trustCloudfla
 	return nil
 }
 
+// SimulateInspect 以暫時性的草稿代理規則在記憶體中模擬解析請求，絕不影響目前線上生效的規則。
+// 回傳模擬解析結果、生效代理規則總數；若 extraEntries 含無效 IP/CIDR 則回傳錯誤。
+func (r *RealIPResolver) SimulateInspect(
+	req *http.Request,
+	trustLocalCloudflared, trustCloudflareCIDRs bool,
+	extraEntries []string,
+) (RealIPInspection, int, error) {
+	extraNets, err := ParseCIDRList(extraEntries)
+	if err != nil {
+		return RealIPInspection{}, 0, err
+	}
+
+	r.mu.RLock()
+	staticCopy := make([]*net.IPNet, len(r.staticProxies))
+	copy(staticCopy, r.staticProxies)
+	r.mu.RUnlock()
+
+	sim := &RealIPResolver{
+		staticProxies: staticCopy,
+	}
+	sim.rebuildLocked(trustLocalCloudflared, trustCloudflareCIDRs, extraNets)
+	return sim.Inspect(req), sim.TrustedCount(), nil
+}
+
 func (r *RealIPResolver) rebuildLocked(trustLocalCloudflared, trustCloudflareCIDRs bool, extraNets []*net.IPNet) {
 	combined := make([]*net.IPNet, 0, len(r.staticProxies)+len(extraNets)+24)
 	combined = append(combined, r.staticProxies...)

@@ -2,6 +2,7 @@ package diagnostics
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os/exec"
 	"strings"
@@ -21,15 +22,26 @@ const (
 	CheckStatusPass = "pass"
 	CheckStatusWarn = "warn"
 	CheckStatusFail = "fail"
+
+	ActionTrustLocalLoopback = "trust_local_loopback"
+	ActionAddTrustedProxy    = "add_trusted_proxy"
 )
+
+// DiagnosticActionHint 描述異常檢查項的可執行一鍵修復提示，供前端渲染修復按鈕。
+type DiagnosticActionHint struct {
+	Type  string `json:"type"`            // trust_local_loopback | add_trusted_proxy
+	Value string `json:"value,omitempty"` // 例如 192.168.0.61/32
+	Label string `json:"label"`           // 前端按鈕顯示文案
+}
 
 // DiagnosticCheck 代表單項 Cloudflare 隧道與防護檢查結果。
 type DiagnosticCheck struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	Status         string `json:"status"` // pass | warn | fail
-	Detail         string `json:"detail"`
-	Recommendation string `json:"recommendation,omitempty"`
+	ID             string                `json:"id"`
+	Title          string                `json:"title"`
+	Status         string                `json:"status"` // pass | warn | fail
+	Detail         string                `json:"detail"`
+	Recommendation string                `json:"recommendation,omitempty"`
+	ActionHint     *DiagnosticActionHint `json:"action_hint,omitempty"`
 }
 
 // CloudflareConfigSummary 彙整與 CF 隧道高度相關的系統設定狀態。
@@ -47,11 +59,12 @@ type CloudflareConfigSummary struct {
 
 // CloudflareReport 為管理後台「CF 隧道專屬診斷」的完整檢查報告。
 type CloudflareReport struct {
-	CheckedAt time.Time                `json:"checked_at"`
-	Summary   string                   `json:"summary"` // healthy | warning | action_required
-	Request   netutil.RealIPInspection `json:"request"`
-	Config    CloudflareConfigSummary  `json:"config"`
-	Checks    []DiagnosticCheck        `json:"checks"`
+	CheckedAt      time.Time                `json:"checked_at"`
+	Summary        string                   `json:"summary"` // healthy | warning | action_required
+	IsDraftPreview bool                     `json:"is_draft_preview"`
+	Request        netutil.RealIPInspection `json:"request"`
+	Config         CloudflareConfigSummary  `json:"config"`
+	Checks         []DiagnosticCheck        `json:"checks"`
 }
 
 // EvaluateCloudflare 依據當前請求、系統設定、功能開關與節點清單產生 Cloudflare 免費隧道診斷報告。
@@ -113,6 +126,7 @@ func EvaluateCloudflare(
 			Status:         CheckStatusFail,
 			Detail:         fmt.Sprintf("偵測到 Cloudflare 流量，但來源代理 %s 未在受信任代理清單內！目前所有訪客 IP 都會被誤記為 %s，可能導致單一錯誤連坐鎖死所有使用者。", reqInfo.RemoteIP, reqInfo.RemoteIP),
 			Recommendation: "若 cloudflared 與 MyCloud 位於同機，請開啟下方「信任本機 cloudflared (127.0.0.1 / ::1)」；若位於 Docker 內網或反向代理後，請將來源 IP/CIDR 加入額外受信任代理。",
+			ActionHint:     buildTrustedProxyActionHint(reqInfo.RemoteIP),
 		})
 	case trustedProxyCount == 0:
 		checks = append(checks, DiagnosticCheck{
@@ -274,4 +288,27 @@ func fallbackStr(val, def string) string {
 		return def
 	}
 	return val
+}
+
+// buildTrustedProxyActionHint 依未受信任的來源代理 IP 產生對應的一鍵修復建議。
+func buildTrustedProxyActionHint(remoteIP string) *DiagnosticActionHint {
+	ip := net.ParseIP(strings.TrimSpace(remoteIP))
+	if ip == nil {
+		return nil
+	}
+	if ip.IsLoopback() {
+		return &DiagnosticActionHint{
+			Type:  ActionTrustLocalLoopback,
+			Label: "一鍵勾選「信任本機 cloudflared 迴路」並預覽重測",
+		}
+	}
+	cidr := ip.String() + "/128"
+	if v4 := ip.To4(); v4 != nil {
+		cidr = v4.String() + "/32"
+	}
+	return &DiagnosticActionHint{
+		Type:  ActionAddTrustedProxy,
+		Value: cidr,
+		Label: fmt.Sprintf("一鍵加入 %s 並預覽重測", cidr),
+	}
 }

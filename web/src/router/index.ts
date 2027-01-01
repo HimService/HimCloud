@@ -111,6 +111,12 @@ const router = createRouter({
           name: 'api-docs',
           component: () => import('@/views/ApiDocsView.vue'),
         },
+        {
+          path: 'docs/cloudflare',
+          name: 'cloudflare-docs',
+          component: () => import('@/views/CloudflareDocsView.vue'),
+          meta: { requiresAdmin: true },
+        },
       ],
     },
     {

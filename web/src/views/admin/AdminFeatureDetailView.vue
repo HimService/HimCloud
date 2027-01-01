@@ -98,6 +98,9 @@
         :is="activePanel"
         v-else-if="activePanel"
         v-model="form"
+        :is-dirty="isDirty"
+        :saving="saving"
+        :save-handler="handleSave"
         @notice="onPanelNotice"
         @error="onPanelError"
       />
@@ -161,9 +164,9 @@ function statusBadgeClass(status: FeatureModuleStatus): string {
   return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
 }
 
-async function handleSave() {
-  if (!definition.value) return
-  await saveSlice()
+async function handleSave(): Promise<boolean> {
+  if (!definition.value) return false
+  return await saveSlice()
 }
 
 function onPanelNotice(message: string) {

@@ -27,23 +27,27 @@ Cloudflare 免費方案對單一 HTTP 請求有 `100 MiB` 體積上限與 `100 �
 ## 2. CF 隧道專屬診斷與真實 IP 防護
 
 ### 2.1 真實 IP 受信任代理（熱套用免重啟）
-登入管理員後台 → **功能與限制（`/admin/features`）** → **Cloudflare 免費隧道防護與專屬診斷**：
-- **信任本機 `cloudflared` 迴路（`127.0.0.1 / ::1`）**：當 `cloudflared` 與 MyCloud 執行於同一台主機或 Pterodactyl 容器內時，勾選即可立即正確還原 `CF-Connecting-IP`。
-- **信任 Cloudflare 官方邊緣 IPv4 / IPv6 網段**：若直接透過 Cloudflare Orange Cloud 代理連回主機公網 IP，可勾選此項。
-- **額外受信任代理 IP / CIDR**：若 `cloudflared` 位於獨立 Docker 容器或反向代理（如 Nginx / Caddy），可填入對應內網網段（例如 `172.17.0.0/16`）。
+登入管理員後台 → **功能與限制（`/admin/features/cloudflare`）** → **Cloudflare 免費隧道防護與專屬診斷**（亦可點擊頁內 **「設定說明（Docs）」** 前往 `/docs/cloudflare`）：
+- **信任本機 `cloudflared` 迴路（`127.0.0.1 / ::1`）**：當 `cloudflared` 與 MyCloud 執行於同一台主機或 Pterodactyl 容器內（Tunnel Service 指向 `127.0.0.1`）時，勾選即可立即正確還原 `CF-Connecting-IP`，不需再手動填入下方欄位。
+- **信任 Cloudflare 官方邊緣 IPv4 / IPv6 網段**：若直接透過 Cloudflare Orange Cloud 代理連回主機公網 IP，可勾選此項（使用 Tunnel 時一般不需勾選）。
+- **額外受信任代理 IP / CIDR**：若 `cloudflared` 位於獨立區網主機、Docker 容器或反向代理（如 Nginx / Caddy），可填入對應單機 CIDR（例如 `192.168.0.61/32`）或內網網段（例如 `172.17.0.0/16`），多筆請以逗號或空白分隔（不可使用 `127.0.0.1/::1` 這種斜線合併寫法）。
 
 > [!NOTE]
 > 所有由代理標頭提取的 IP 皆會經過嚴格的 `net.ParseIP` 格式驗證；未命中受信任代理清單時，系統一律保守忽略 `CF-Connecting-IP` 與 `X-Forwarded-For`，徹底杜絕 IP 偽造與日誌注入。
 
 ### 2.2 Cloudflare Turnstile 人機驗證
-於同一設定區塊填入 Cloudflare Dashboard 取得的 **Site Key** 與 **Secret Key**，可獨立勾選保護範圍：
-- 自助註冊（`/register`）
-- 忘記密碼（`/forgot-password`）
-- 公開分享密碼解鎖頁（`/s/:token`）
-- 帳密登入（`/login`，進階選項，預設關閉以避免影響自動化腳本）
+於同一設定區塊開啟 **「啟用 Turnstile」** 並填入 Cloudflare Dashboard 取得的 **Site Key（公開金鑰，`0x4AAAAAAA...`）** 與 **Secret Key（伺服器端機密金鑰，已儲存後留空即保留原值）**，可獨立勾選保護範圍：
+- **保護自助註冊**（`/register`，開放註冊時強烈建議勾選）
+- **保護忘記密碼**（`/forgot-password`，開放重設密碼時強烈建議勾選）
+- **保護公開分享密碼頁**（`/s/:token`，建議勾選以防暴力猜密）
+- **保護帳密登入（進階）**（`/login`，預設關閉，僅建議在遭遇撞庫攻擊時開啟）
 
-### 2.3 一鍵診斷 API 與後台面板
-- 後台點擊 **「執行 CF 隧道診斷」** 或呼叫 `GET /api/v1/admin/diagnostics/cloudflare`（需管理員 Session）。
+### 2.3 一鍵診斷 API、草稿預覽測試（Dry-Run）與一鍵修復
+- **正式環境診斷**：`GET /api/v1/admin/diagnostics/cloudflare`（需管理員 Session）。
+- **草稿預覽診斷（Dry-Run）**：`POST /api/v1/admin/diagnostics/cloudflare` 傳入 `{ "cloudflare": { ... } }`，後端會在記憶體中模擬解析真實 IP 與檢查規則，**絕不污染線上設定**，並回傳 `is_draft_preview: true`。
+- **前端未儲存防呆與一鍵修復**：
+  - 表單有未儲存變更時，按鈕自動切換為 **「預覽診斷（未儲存草稿）」**；結果區上方顯示預覽橫幅與 **「立即儲存並套用」** 按鈕。
+  - 當偵測到未受信任來源代理 IP 時，異常卡片會直接顯示 **一鍵修復按鈕**（例如一鍵加入 `192.168.0.61/32` 或勾選本機迴路），點擊後自動更新草稿並重跑預覽診斷。
 - 系統自動檢查 7 大項目：
   1. 是否命中 Cloudflare 邊緣流量（`CF-Ray` / `CF-Connecting-IP`）
   2. 真實 IP 是否正確透過受信任代理還原（若未信任將回報 `fail` 並給出修復指引）

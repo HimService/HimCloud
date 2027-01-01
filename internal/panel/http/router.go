@@ -373,6 +373,7 @@ func (s *Server) Router() http.Handler {
 				adm.Get("/features", s.handleAdminGetFeatures)
 				adm.Put("/features", s.handleAdminSaveFeatures)
 				adm.Get("/diagnostics/cloudflare", s.handleAdminCloudflareDiagnostics)
+				adm.Post("/diagnostics/cloudflare", s.handleAdminCloudflareDiagnostics)
 				adm.Post("/smtp/test", s.handleAdminTestSMTP)
 				adm.Get("/invites", s.handleAdminListInvites)
 				adm.Post("/invites", s.handleAdminCreateInvite)

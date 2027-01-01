@@ -552,6 +552,15 @@ func (s *Service) InspectRequestIP(r *http.Request) netutil.RealIPInspection {
 	return s.ipResolver.Inspect(r)
 }
 
+// SimulateInspectRequestIP 以草稿代理規則進行 Dry-Run 真實 IP 解析，不影響目前線上規則。
+func (s *Service) SimulateInspectRequestIP(
+	r *http.Request,
+	trustLocalCloudflared, trustCloudflareCIDRs bool,
+	extraEntries []string,
+) (netutil.RealIPInspection, int, error) {
+	return s.ipResolver.SimulateInspect(r, trustLocalCloudflared, trustCloudflareCIDRs, extraEntries)
+}
+
 // UpdateTrustedProxyRules 熱套用管理後台設定的 Cloudflare／額外受信任代理規則。
 func (s *Service) UpdateTrustedProxyRules(trustLocalCloudflared, trustCloudflareCIDRs bool, extraEntries []string) error {
 	return s.ipResolver.UpdateDynamicRules(trustLocalCloudflared, trustCloudflareCIDRs, extraEntries)

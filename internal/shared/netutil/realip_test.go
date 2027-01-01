@@ -69,3 +69,38 @@ func TestRealIPResolver_TrustCloudflareCIDRs(t *testing.T) {
 		t.Fatalf("預期無效 CIDR 回傳錯誤")
 	}
 }
+
+func TestRealIPResolver_SimulateInspectDoesNotMutateLiveRules(t *testing.T) {
+	r := NewRealIPResolver(nil)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "192.168.0.61:51234"
+	req.Header.Set("CF-Connecting-IP", "203.0.113.77")
+	req.Header.Set("CF-Ray", "a733273a2f2a03f0-TPE")
+
+	// 線上尚未信任 192.168.0.61
+	if live := r.Inspect(req); live.TrustedProxyHit || live.ResolvedIP != "192.168.0.61" {
+		t.Fatalf("預期線上未信任 192.168.0.61，實際=%+v", live)
+	}
+
+	// Dry-Run 模擬加入 192.168.0.61/32
+	sim, count, err := r.SimulateInspect(req, false, false, []string{"192.168.0.61/32"})
+	if err != nil {
+		t.Fatalf("模擬解析失敗: %v", err)
+	}
+	if !sim.TrustedProxyHit || sim.ResolvedIP != "203.0.113.77" || sim.SourceHeader != "CF-Connecting-IP" {
+		t.Fatalf("預期模擬還原真實 IP 203.0.113.77，實際=%+v", sim)
+	}
+	if count != 1 {
+		t.Fatalf("預期模擬規則數為 1，實際=%d", count)
+	}
+
+	// 確認線上規則未被污染
+	if liveAfter := r.Inspect(req); liveAfter.TrustedProxyHit || r.TrustedCount() != 0 {
+		t.Fatalf("SimulateInspect 不得修改線上規則，實際=%+v, count=%d", liveAfter, r.TrustedCount())
+	}
+
+	// 無效格式如 127.0.0.1/::1 應回傳明確錯誤
+	if _, _, err := r.SimulateInspect(req, false, false, []string{"127.0.0.1/::1"}); err == nil {
+		t.Fatalf("預期 127.0.0.1/::1 回傳格式錯誤")
+	}
+}

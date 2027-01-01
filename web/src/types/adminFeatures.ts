@@ -178,9 +178,16 @@ export interface AdminFeatureDefinition {
   summarize: (settings: FeatureSettings) => FeatureSummarySnapshot
 }
 
+export interface CloudflareDiagnosticActionHint {
+  type: 'trust_local_loopback' | 'add_trusted_proxy'
+  value?: string
+  label: string
+}
+
 export interface CloudflareDiagnosticReport {
   checked_at: string
   summary: 'healthy' | 'warning' | 'action_required'
+  is_draft_preview?: boolean
   request: {
     remote_ip: string
     resolved_ip: string
@@ -196,6 +203,7 @@ export interface CloudflareDiagnosticReport {
     status: 'pass' | 'warn' | 'fail'
     detail: string
     recommendation?: string
+    action_hint?: CloudflareDiagnosticActionHint
   }>
 }
 
