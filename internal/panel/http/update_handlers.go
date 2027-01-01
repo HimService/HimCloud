@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/mycloud/mycloud/internal/panel/auth"
 	"github.com/mycloud/mycloud/internal/panel/domain"
@@ -152,5 +153,65 @@ func (s *Server) handleAdminTriggerUpdateWebhook(w http.ResponseWriter, r *http.
 		"status_code": statusCode,
 		"response":    body,
 		"status":      s.updaterSvc.Status(r.Context()),
+	})
+}
+
+func (s *Server) handleAdminDeleteInstalledRelease(w http.ResponseWriter, r *http.Request) {
+	admin := auth.UserFromContext(r.Context())
+	tag := strings.TrimSpace(chi.URLParam(r, "tag"))
+	freedBytes, err := s.updaterSvc.DeleteInstalledRelease(r.Context(), tag)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &domain.AuditLog{
+		ID:         uuid.NewString(),
+		UserID:     admin.ID,
+		Username:   admin.Username,
+		Action:     "admin.updater.delete_installed",
+		TargetType: "system",
+		TargetID:   tag,
+		IPAddress:  s.authSvc.ClientIP(r),
+		Detail:     fmt.Sprintf("刪除本機已安裝舊版本 %s（釋放 %d bytes）", tag, freedBytes),
+		CreatedAt:  time.Now().UTC(),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message":     fmt.Sprintf("已刪除本機版本 %s", tag),
+		"freed_bytes": freedBytes,
+		"status":      s.updaterSvc.Status(r.Context()),
+	})
+}
+
+func (s *Server) handleAdminPruneInstalledReleases(w http.ResponseWriter, r *http.Request) {
+	admin := auth.UserFromContext(r.Context())
+	var req struct {
+		KeepCount int `json:"keep_count"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+
+	res, err := s.updaterSvc.PruneInstalledReleases(r.Context(), req.KeepCount)
+	if err != nil && len(res.DeletedTags) == 0 {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_ = s.store.CreateAuditLog(r.Context(), &domain.AuditLog{
+		ID:         uuid.NewString(),
+		UserID:     admin.ID,
+		Username:   admin.Username,
+		Action:     "admin.updater.prune_installed",
+		TargetType: "system",
+		TargetID:   "installed_releases",
+		IPAddress:  s.authSvc.ClientIP(r),
+		Detail:     fmt.Sprintf("清理本機舊版本（刪除 %d 個、保留 %d 個、釋放 %d bytes）", len(res.DeletedTags), res.KeptCount, res.FreedBytes),
+		CreatedAt:  time.Now().UTC(),
+	})
+	msg := "目前沒有需要清理的舊版本"
+	if len(res.DeletedTags) > 0 {
+		msg = fmt.Sprintf("已清理 %d 個過舊版本，保留 %d 個版本", len(res.DeletedTags), res.KeptCount)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": msg,
+		"result":  res,
+		"status":  s.updaterSvc.Status(r.Context()),
 	})
 }

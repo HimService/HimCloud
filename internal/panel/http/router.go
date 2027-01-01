@@ -441,6 +441,8 @@ func (s *Server) Router() http.Handler {
 				adm.Post("/updates/apply", s.handleAdminApplyUpdate)
 				adm.Post("/updates/rollback", s.handleAdminRollbackUpdate)
 				adm.Post("/updates/webhook", s.handleAdminTriggerUpdateWebhook)
+				adm.Delete("/updates/installed/{tag}", s.handleAdminDeleteInstalledRelease)
+				adm.Post("/updates/installed/prune", s.handleAdminPruneInstalledReleases)
 
 				// Panel 插件管理中心（新插件預設停用，須管理員審閱權限後手動啟用）
 				adm.Get("/plugins", s.handleAdminListPlugins)

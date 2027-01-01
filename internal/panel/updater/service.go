@@ -332,7 +332,8 @@ func (s *Service) listInstalledReleases(activeTag, prevTag string) []InstalledRe
 			continue
 		}
 		tag := entry.Name()
-		binPath := filepath.Join(releasesDir, tag, binName)
+		tagDir := filepath.Join(releasesDir, tag)
+		binPath := filepath.Join(tagDir, binName)
 		info, err := os.Stat(binPath)
 		if err != nil || info.IsDir() {
 			continue
@@ -343,6 +344,7 @@ func (s *Service) listInstalledReleases(activeTag, prevTag string) []InstalledRe
 			IsCurrent:   tag == activeTag,
 			IsPrevious:  tag == prevTag,
 			BinaryPath:  binPath,
+			SizeBytes:   calculateDirSize(tagDir),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -779,6 +781,13 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 		return
 	}
 
+	// 自動清理過舊的本機版本（保留最近 N 版並永遠保護目前與上一版），避免磁碟空間與清單無限膨脹
+	if pruned, pruneErr := s.pruneInstalledReleasesUnlocked(DefaultMaxRetainedReleases); pruneErr != nil {
+		s.appendLog("warn", fmt.Sprintf("自動清理舊版本時發生部分錯誤（不影響本次更新）：%v", pruneErr))
+	} else if len(pruned.DeletedTags) > 0 {
+		s.appendLog("info", fmt.Sprintf("已自動清理 %d 個過舊本機版本（釋放 %.1f MB）", len(pruned.DeletedTags), float64(pruned.FreedBytes)/(1024*1024)))
+	}
+
 	s.appendLog("info", fmt.Sprintf("版本 %s 已就緒，正在觸發服務平滑重啟...", installKey))
 	s.triggerGracefulRestart(fmt.Sprintf("已實裝 %s，服務正在重啟中，畫面將於數秒內自動重新連線...", installKey))
 }
@@ -977,6 +986,124 @@ func (s *Service) Rollback(ctx context.Context, targetTag string, restoreBaseIma
 	s.appendLog("info", fmt.Sprintf("已將版本回滾至 %s，正在觸發平滑重啟...", tag))
 	s.triggerGracefulRestart(fmt.Sprintf("已切換回版本 %s，服務正在重啟中...", tag))
 	return nil
+}
+
+// DeleteInstalledRelease 刪除指定的本機已安裝舊版本（禁止刪除目前使用中版本）。
+func (s *Service) DeleteInstalledRelease(ctx context.Context, targetTag string) (int64, error) {
+	tag := strings.TrimSpace(targetTag)
+	if tag == "" || !tagPattern.MatchString(tag) || strings.Contains(tag, "..") {
+		return 0, errors.New("無效的版本標籤格式")
+	}
+
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return 0, errors.New("目前有更新任務執行中，請稍後再刪除版本")
+	}
+	s.running = true
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+	}()
+
+	activeTag := readPointerFile(filepath.Join(s.updateRoot, "current.txt"))
+	if tag == activeTag {
+		return 0, errors.New("無法刪除目前正在使用中的版本")
+	}
+
+	targetDir := filepath.Join(s.updateRoot, "releases", tag)
+	info, err := os.Stat(targetDir)
+	if err != nil || !info.IsDir() {
+		return 0, fmt.Errorf("找不到已安裝版本 %s", tag)
+	}
+
+	freedBytes := calculateDirSize(targetDir)
+	if err := os.RemoveAll(targetDir); err != nil {
+		return 0, fmt.Errorf("刪除版本 %s 失敗: %w", tag, err)
+	}
+
+	// 若刪除的剛好是上一版指標，一併清除避免一鍵回滾指向不存在的目錄
+	prevTag := readPointerFile(filepath.Join(s.updateRoot, "previous.txt"))
+	if tag == prevTag {
+		_ = os.Remove(filepath.Join(s.updateRoot, "previous.txt"))
+	}
+
+	s.appendLog("info", fmt.Sprintf("已刪除本機舊版本 %s（釋放 %.1f MB）", tag, float64(freedBytes)/(1024*1024)))
+	return freedBytes, nil
+}
+
+// PruneInstalledReleases 清理過舊的本機版本，保留最新 keepCount 個版本並永遠保護目前與上一版。
+func (s *Service) PruneInstalledReleases(ctx context.Context, keepCount int) (PruneResult, error) {
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return PruneResult{}, errors.New("目前有更新任務執行中，請稍後再執行清理")
+	}
+	s.running = true
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.mu.Unlock()
+	}()
+
+	res, err := s.pruneInstalledReleasesUnlocked(keepCount)
+	if len(res.DeletedTags) > 0 {
+		s.appendLog("info", fmt.Sprintf("已清理 %d 個過舊本機版本，保留 %d 個版本（釋放 %.1f MB）",
+			len(res.DeletedTags), res.KeptCount, float64(res.FreedBytes)/(1024*1024)))
+	}
+	return res, err
+}
+
+func (s *Service) pruneInstalledReleasesUnlocked(keepCount int) (PruneResult, error) {
+	if keepCount <= 0 {
+		keepCount = DefaultMaxRetainedReleases
+	}
+	activeTag := readPointerFile(filepath.Join(s.updateRoot, "current.txt"))
+	prevTag := readPointerFile(filepath.Join(s.updateRoot, "previous.txt"))
+	installed := s.listInstalledReleases(activeTag, prevTag)
+
+	res := PruneResult{
+		DeletedTags: make([]string, 0),
+	}
+	var firstErr error
+	for idx, item := range installed {
+		// 永遠保護目前使用中版本、上一版，以及依時間排序最新的前 keepCount 個版本
+		if item.IsCurrent || item.IsPrevious || idx < keepCount {
+			res.KeptCount++
+			continue
+		}
+		targetDir := filepath.Join(s.updateRoot, "releases", item.TagName)
+		if err := os.RemoveAll(targetDir); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("刪除版本 %s 失敗: %w", item.TagName, err)
+			}
+			res.KeptCount++
+			continue
+		}
+		res.DeletedTags = append(res.DeletedTags, item.TagName)
+		res.FreedBytes += item.SizeBytes
+	}
+	return res, firstErr
+}
+
+// calculateDirSize 遞迴計算目錄內所有檔案總大小（bytes），遇到無法讀取項目則略過。
+func calculateDirSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, statErr := d.Info(); statErr == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
 }
 
 func (s *Service) triggerGracefulRestart(msg string) {

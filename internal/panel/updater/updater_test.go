@@ -223,3 +223,86 @@ func TestCheckApplyAndRollbackFlow(t *testing.T) {
 		t.Fatalf("預期還原映像原始版後 current.txt 清空，實際=%q", got)
 	}
 }
+
+func seedInstalledRelease(t *testing.T, updateRoot, tag, payload string, modTime time.Time) {
+	t.Helper()
+	dir := filepath.Join(updateRoot, "releases", tag)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binPath := filepath.Join(dir, "mycloud")
+	if err := os.WriteFile(binPath, []byte(payload), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(binPath, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteAndPruneInstalledReleases(t *testing.T) {
+	tmp := t.TempDir()
+	svc := NewService(nil, nil, nil)
+	svc.updateRoot = filepath.Join(tmp, "updates")
+	svc.targetOS = "linux"
+	svc.targetArch = "amd64"
+
+	baseTime := time.Date(2027, 1, 2, 1, 0, 0, 0, time.UTC)
+	tags := []string{
+		"main-0000001",
+		"main-0000002",
+		"main-0000003",
+		"main-0000004",
+		"main-0000005",
+		"main-0000006",
+		"main-0000007",
+	}
+	for i, tag := range tags {
+		seedInstalledRelease(t, svc.updateRoot, tag, strings.Repeat("x", 1024*(i+1)), baseTime.Add(time.Duration(i)*time.Minute))
+	}
+
+	// 設定最舊的為 previous、最新的為 current，驗證清理時兩者皆受保護
+	if err := os.WriteFile(filepath.Join(svc.updateRoot, "current.txt"), []byte("main-0000007\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc.updateRoot, "previous.txt"), []byte("main-0000001\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	// 1. 禁止刪除目前使用中版本與路徑穿越標籤
+	if _, err := svc.DeleteInstalledRelease(ctx, "main-0000007"); err == nil {
+		t.Fatal("不應允許刪除目前使用中的版本")
+	}
+	if _, err := svc.DeleteInstalledRelease(ctx, "../escape"); err == nil {
+		t.Fatal("不應允許路徑穿越版本標籤")
+	}
+
+	// 2. 清理舊版（保留最新 3 版 + 受保護的 current & previous）
+	// 依新到舊排序：7(current, idx0), 6(idx1), 5(idx2), 4(idx3->刪), 3(idx4->刪), 2(idx5->刪), 1(previous->保)
+	res, err := svc.PruneInstalledReleases(ctx, 3)
+	if err != nil {
+		t.Fatalf("PruneInstalledReleases 失敗: %v", err)
+	}
+	if len(res.DeletedTags) != 3 {
+		t.Fatalf("預期刪除 3 個舊版本，實際=%v", res.DeletedTags)
+	}
+	if res.KeptCount != 4 {
+		t.Fatalf("預期保留 4 個版本（最新 3 版 + 受保護上一版），實際=%d", res.KeptCount)
+	}
+	if res.FreedBytes != 2048+3072+4096 {
+		t.Fatalf("預期釋放 %d bytes，實際=%d", 2048+3072+4096, res.FreedBytes)
+	}
+
+	// 3. 手動刪除 previous 版本時，應同步移除 previous.txt 避免懸空指標
+	freed, err := svc.DeleteInstalledRelease(ctx, "main-0000001")
+	if err != nil {
+		t.Fatalf("刪除 main-0000001 失敗: %v", err)
+	}
+	if freed != 1024 {
+		t.Fatalf("預期釋放 1024 bytes，實際=%d", freed)
+	}
+	if prev := readPointerFile(filepath.Join(svc.updateRoot, "previous.txt")); prev != "" {
+		t.Fatalf("預期刪除上一版後 previous.txt 清空，實際=%q", prev)
+	}
+}

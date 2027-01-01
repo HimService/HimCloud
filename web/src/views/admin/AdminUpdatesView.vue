@@ -226,25 +226,25 @@
         尚未讀取到 GitHub Releases。請點擊右上角「立即檢查更新」，並確認 GitHub 儲存庫已建立 `v*` Tag 發布版本。
       </div>
 
-      <!-- 歷史 Release 清單（可選指定版本安裝） -->
+      <!-- 歷史 Release 清單（可選指定版本安裝，固定最大高度避免展開時撐爆版面） -->
       <details v-if="status.releases.length > 1" class="text-sm">
         <summary class="cursor-pointer text-xs font-medium text-blue-600 dark:text-blue-400 select-none">
           展開其他可安裝的歷史 Release（共 {{ status.releases.length - 1 }} 個）
         </summary>
-        <div class="mt-3 divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div class="mt-3 divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-y-auto max-h-64">
           <div
             v-for="rel in status.releases.slice(1)"
             :key="rel.tag_name"
-            class="p-3 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 text-xs"
+            class="p-3 flex items-center justify-between gap-3 bg-white dark:bg-slate-900 text-xs"
           >
-            <div>
-              <span class="font-semibold text-slate-800 dark:text-slate-100">{{ rel.tag_name }}</span>
-              <span class="ml-2 text-slate-500">{{ formatTime(rel.published_at) }}</span>
-              <span v-if="!rel.compatible" class="ml-2 text-rose-500">無對應架構套件</span>
+            <div class="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+              <span class="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[220px]" :title="rel.tag_name">{{ rel.tag_name }}</span>
+              <span class="text-slate-500 whitespace-nowrap">{{ formatTime(rel.published_at) }}</span>
+              <span v-if="!rel.compatible" class="text-rose-500 whitespace-nowrap">無對應架構套件</span>
             </div>
             <button
               type="button"
-              class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 shrink-0 whitespace-nowrap"
               :disabled="isBusy || !status.environment.overlay_supported || !rel.compatible"
               @click="applyRelease(rel.tag_name)"
             >
@@ -254,62 +254,18 @@
         </div>
       </details>
 
-      <!-- 本機已安裝版本與一鍵回滾 -->
-      <div class="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-            <RotateCcw class="size-4 text-amber-600" />
-            已安裝本機版本與一鍵回滾
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              v-if="status.environment.previous_release_tag"
-              type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
-              :disabled="isBusy"
-              @click="rollback(status.environment.previous_release_tag, false)"
-            >
-              一鍵回滾上一版 ({{ status.environment.previous_release_tag }})
-            </button>
-            <button
-              v-if="status.environment.overlay_active"
-              type="button"
-              class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
-              :disabled="isBusy"
-              @click="rollback('', true)"
-            >
-              還原為映像檔原始版本
-            </button>
-          </div>
-        </div>
-
-        <div v-if="status.installed_releases.length > 0" class="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div
-            v-for="item in status.installed_releases"
-            :key="item.tag_name"
-            class="p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-          >
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-mono font-semibold text-slate-900 dark:text-white">{{ item.tag_name }}</span>
-              <span v-if="item.is_current" class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300">使用中</span>
-              <span v-if="item.is_previous" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">上一版</span>
-              <span class="text-slate-400">安裝於 {{ formatTime(item.installed_at) }}</span>
-            </div>
-            <button
-              v-if="!item.is_current"
-              type="button"
-              class="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
-              :disabled="isBusy"
-              @click="rollback(item.tag_name, false)"
-            >
-              切換至此版
-            </button>
-          </div>
-        </div>
-        <p v-else class="text-xs text-slate-400">
-          目前尚無透過後台下載的本機更新版本（正執行容器映像內建版本）。
-        </p>
-      </div>
+      <!-- 本機已安裝版本與一鍵回滾（具分頁、搜尋、固定高度滾動與舊版清理） -->
+      <InstalledReleasesPanel
+        :releases="status.installed_releases"
+        :previous-release-tag="status.environment.previous_release_tag"
+        :overlay-active="status.environment.overlay_active"
+        :is-busy="isBusy"
+        :deleting-tag="deletingTag"
+        :pruning="pruningReleases"
+        @rollback="rollback"
+        @delete-release="deleteInstalledRelease"
+        @prune-releases="pruneInstalledReleases"
+      />
     </section>
 
     <!-- 模式二：外部 Webhook 更新 & 更新來源設定 -->
@@ -458,8 +414,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { CheckCircle2, Download, Loader2, RefreshCw, RotateCcw, Webhook } from 'lucide-vue-next'
+import { CheckCircle2, Download, Loader2, RefreshCw, Webhook } from 'lucide-vue-next'
+import InstalledReleasesPanel from '@/components/admin/InstalledReleasesPanel.vue'
 import { apiRequest, formatBytes } from '@/api/client'
+import type { InstalledReleaseItem } from '@/utils/releaseList'
 import { useConfirm } from '@/composables/useConfirm'
 import {
   RECONNECT_INITIAL_DELAY_MS,
@@ -490,14 +448,6 @@ interface ReleaseInfo {
   is_installed: boolean
 }
 
-interface InstalledRelease {
-  tag_name: string
-  installed_at: string
-  is_current: boolean
-  is_previous: boolean
-  binary_path: string
-}
-
 interface UpdateStatus {
   current_version: string
   current_commit?: string
@@ -511,7 +461,7 @@ interface UpdateStatus {
   has_update: boolean
   latest_release?: ReleaseInfo
   releases: ReleaseInfo[]
-  installed_releases: InstalledRelease[]
+  installed_releases: InstalledReleaseItem[]
   environment: {
     os: string
     arch: string
@@ -543,6 +493,8 @@ const status = ref<UpdateStatus | null>(null)
 const checking = ref(false)
 const saving = ref(false)
 const triggeringWebhook = ref(false)
+const deletingTag = ref('')
+const pruningReleases = ref(false)
 const reconnectPhase = ref<ReconnectPhase>('idle')
 const reconnectAttempts = ref(0)
 const hasLocalAction = ref(false)
@@ -836,6 +788,65 @@ async function rollback(tagName: string, restoreBaseImage: boolean) {
     startReconnectWatch()
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : '回滾失敗'
+  }
+}
+
+async function deleteInstalledRelease(tagName: string) {
+  const ok = await confirm({
+    title: `確認刪除本機版本 ${tagName}`,
+    message: `將從伺服器磁碟移除版本 ${tagName} 的安裝檔以釋放空間（刪除後無法直接本機回滾至此版，仍可重新從 GitHub 下載）。確定要刪除嗎？`,
+    confirmText: '確認刪除',
+    severity: 'danger',
+  })
+  if (!ok) return
+
+  errorMessage.value = ''
+  successMessage.value = ''
+  deletingTag.value = tagName
+  try {
+    const res = await apiRequest<{ message: string; freed_bytes?: number; status: UpdateStatus }>(
+      `/api/v1/admin/updates/installed/${encodeURIComponent(tagName)}`,
+      { method: 'DELETE' },
+    )
+    status.value = res.status
+    const freedText = res.freed_bytes ? `（釋放 ${formatBytes(res.freed_bytes)}）` : ''
+    successMessage.value = `${res.message || `已刪除本機版本 ${tagName}`}${freedText}`
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : '刪除本機版本失敗'
+  } finally {
+    deletingTag.value = ''
+  }
+}
+
+async function pruneInstalledReleases(keepCount: number) {
+  const ok = await confirm({
+    title: '確認清理本機過舊版本',
+    message: `系統將保留最新的 ${keepCount} 個本機版本，並永遠保護「使用中」與「上一版」，其餘過舊版本將自磁碟刪除以釋放空間。確定要執行嗎？`,
+    confirmText: '開始清理',
+    severity: 'warning',
+  })
+  if (!ok) return
+
+  errorMessage.value = ''
+  successMessage.value = ''
+  pruningReleases.value = true
+  try {
+    const res = await apiRequest<{
+      message: string
+      result?: { deleted_tags: string[]; kept_count: number; freed_bytes: number }
+      status: UpdateStatus
+    }>('/api/v1/admin/updates/installed/prune', {
+      method: 'POST',
+      body: JSON.stringify({ keep_count: keepCount }),
+    })
+    status.value = res.status
+    const freedText =
+      res.result && res.result.freed_bytes > 0 ? `（釋放 ${formatBytes(res.result.freed_bytes)}）` : ''
+    successMessage.value = `${res.message || '舊版本清理完成'}${freedText}`
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : '清理舊版本失敗'
+  } finally {
+    pruningReleases.value = false
   }
 }
 

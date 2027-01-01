@@ -26,6 +26,9 @@ const (
 
 	// ExitCodeRestart 為通知容器入口腳本進行無縫重啟的專用結束碼。
 	ExitCodeRestart = 75
+
+	// DefaultMaxRetainedReleases 為自動／一鍵清理時預設保留的最近本機版本數（不含額外受保護的目前／上一版）。
+	DefaultMaxRetainedReleases = 5
 )
 
 // RunState 描述目前更新管線所處狀態。
@@ -103,6 +106,14 @@ type InstalledRelease struct {
 	IsCurrent   bool      `json:"is_current"`
 	IsPrevious  bool      `json:"is_previous"`
 	BinaryPath  string    `json:"binary_path"`
+	SizeBytes   int64     `json:"size_bytes,omitempty"`
+}
+
+// PruneResult 描述執行舊版本清理後的統計結果。
+type PruneResult struct {
+	DeletedTags []string `json:"deleted_tags"`
+	KeptCount   int      `json:"kept_count"`
+	FreedBytes  int64    `json:"freed_bytes"`
 }
 
 // LogEntry 為更新流程的單一時間軸紀錄。
