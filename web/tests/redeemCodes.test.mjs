@@ -24,6 +24,8 @@ const {
   normalizeRedeemCodeInput,
   validateCreateRedeemCode,
   getRedeemCodeStatus,
+  getRedeemRecordStatus,
+  formatRemainingDuration,
   formatRedeemCodeBenefit,
 } = await import(pathToFileURL(tempOut).href)
 
@@ -50,6 +52,7 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '',
       max_uses: 10,
       expires_in_days: 30,
+      benefit_days: 7,
       note: '活動加贈',
     }),
     null,
@@ -64,6 +67,7 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: 'plan-pro',
       max_uses: 0,
       expires_in_days: 0,
+      benefit_days: 0,
       note: '',
     }),
     null,
@@ -78,6 +82,7 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '',
       max_uses: 1,
       expires_in_days: 7,
+      benefit_days: 0,
       note: '',
     }),
   )
@@ -91,6 +96,7 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '',
       max_uses: 1,
       expires_in_days: 7,
+      benefit_days: 0,
       note: '',
     }),
   )
@@ -104,11 +110,12 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '   ',
       max_uses: 1,
       expires_in_days: 7,
+      benefit_days: 0,
       note: '',
     }),
   )
 
-  // 負數次數與負數天數
+  // 負數次數、負數領取天數與負數權益天數
   assert.ok(
     validateCreateRedeemCode({
       code: '',
@@ -117,6 +124,7 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '',
       max_uses: -1,
       expires_in_days: 7,
+      benefit_days: 0,
       note: '',
     }),
   )
@@ -128,6 +136,19 @@ test('validateCreateRedeemCode 應正確驗證空間加成與方案升級參數'
       plan_id: '',
       max_uses: 1,
       expires_in_days: -5,
+      benefit_days: 0,
+      note: '',
+    }),
+  )
+  assert.ok(
+    validateCreateRedeemCode({
+      code: '',
+      kind: 'quota_bonus_gb',
+      bonus_gb: 10,
+      plan_id: '',
+      max_uses: 1,
+      expires_in_days: 7,
+      benefit_days: -3,
       note: '',
     }),
   )
@@ -175,4 +196,20 @@ test('formatRedeemCodeBenefit 應正確格式化空間加成與方案升級文�
     ),
     '方案升級：專業版 (500 GB)',
   )
+})
+
+test('getRedeemRecordStatus 與 formatRemainingDuration 應正確分辨永久、限時與到期收回狀態', () => {
+  const now = new Date('2027-01-02T00:00:00Z')
+  assert.deepEqual(getRedeemRecordStatus({}, now), { status: 'permanent', label: '永久生效' })
+  assert.deepEqual(
+    getRedeemRecordStatus({ benefit_expires_at: '2027-01-10T03:00:00Z' }, now),
+    { status: 'active_temp', label: '限時生效中' },
+  )
+  assert.deepEqual(
+    getRedeemRecordStatus({ benefit_expires_at: '2027-01-01T00:00:00Z' }, now),
+    { status: 'reverted', label: '已到期收回' },
+  )
+  assert.equal(formatRemainingDuration(undefined, now), '永久有效')
+  assert.equal(formatRemainingDuration('2027-01-04T05:00:00Z', now), '剩餘 2 天 5 小時')
+  assert.equal(formatRemainingDuration('2027-01-01T00:00:00Z', now), '已到期')
 })

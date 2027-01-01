@@ -3,9 +3,13 @@
  * 驗證邊界與後端 internal/panel/redeem/service.go 保持一致，避免前後端規則分歧。
  */
 
+import type { Plan } from '@/api/client'
+
 export type RedeemCodeKind = 'quota_bonus_gb' | 'plan_upgrade'
 
 export type RedeemCodeStatus = 'active' | 'revoked' | 'expired' | 'exhausted'
+
+export type RedeemRecordStatus = 'permanent' | 'active_temp' | 'reverted'
 
 export interface RedeemCodeItem {
   id: string
@@ -15,6 +19,7 @@ export interface RedeemCodeItem {
   plan_id?: string
   max_uses: number
   used_count: number
+  benefit_days: number
   note?: string
   created_by: string
   expires_at?: string
@@ -29,7 +34,64 @@ export interface CreateRedeemCodePayload {
   plan_id: string
   max_uses: number
   expires_in_days: number
+  benefit_days: number
   note: string
+}
+
+export interface RedeemRecordItem {
+  id: string
+  redeem_code_id: string
+  code: string
+  user_id: string
+  username?: string
+  kind: RedeemCodeKind | string
+  bonus_gb: number
+  target_drive_id?: string
+  target_drive_name?: string
+  plan_id?: string
+  plan_name?: string
+  previous_plan_id?: string
+  previous_storage_limit_gb?: number
+  benefit_days: number
+  benefit_expires_at?: string
+  reverted_at?: string
+  detail: string
+  redeemed_at: string
+}
+
+export interface TemporaryQuotaGrant {
+  record_id: string
+  code: string
+  bonus_gb: number
+  redeemed_at: string
+  benefit_expires_at: string
+}
+
+export interface DriveQuotaBreakdown {
+  drive_id: string
+  drive_name: string
+  node_name?: string
+  total_quota_bytes: number
+  used_total_bytes: number
+  is_over_quota: boolean
+  base_quota_bytes: number
+  permanent_quota_bytes: number
+  permanent_bonus_gb: number
+  temporary_bonus_gb: number
+  temporary_grants: TemporaryQuotaGrant[]
+}
+
+export interface UserPlanOverview {
+  current_plan: Plan | null
+  permanent_plan: Plan | null
+  is_temporary: boolean
+  active_temporary_upgrade?: RedeemRecordItem | null
+}
+
+export interface UserRedeemSummary {
+  drives: DriveQuotaBreakdown[]
+  plan: UserPlanOverview
+  records: RedeemRecordItem[]
 }
 
 export const REDEEM_CODE_MIN_LENGTH = 4
@@ -79,7 +141,11 @@ export function validateCreateRedeemCode(payload: CreateRedeemCodePayload): stri
     payload.expires_in_days < 0 ||
     !Number.isInteger(payload.expires_in_days)
   ) {
-    return '有效天數必須為大於等於 0 的整數（0 代表永久有效）'
+    return '領取有效天數必須為大於等於 0 的整數（0 代表永久可領）'
+  }
+
+  if (!Number.isFinite(payload.benefit_days) || payload.benefit_days < 0 || !Number.isInteger(payload.benefit_days)) {
+    return '權益有效天數必須為大於等於 0 的整數（0 代表永久生效）'
   }
 
   return null
@@ -105,6 +171,43 @@ export function getRedeemCodeStatus(
     return { status: 'exhausted', label: '已用完' }
   }
   return { status: 'active', label: '有效' }
+}
+
+/**
+ * 推斷單筆兌換紀錄的權益狀態（永久生效 / 限時生效中 / 已到期收回）。
+ */
+export function getRedeemRecordStatus(
+  rec: Pick<RedeemRecordItem, 'benefit_expires_at' | 'reverted_at'>,
+  now: Date = new Date(),
+): { status: RedeemRecordStatus; label: string } {
+  if (!rec.benefit_expires_at) {
+    return { status: 'permanent', label: '永久生效' }
+  }
+  if (rec.reverted_at) {
+    return { status: 'reverted', label: '已到期收回' }
+  }
+  const expMs = new Date(rec.benefit_expires_at).getTime()
+  if (!Number.isNaN(expMs) && expMs <= now.getTime()) {
+    return { status: 'reverted', label: '已到期收回' }
+  }
+  return { status: 'active_temp', label: '限時生效中' }
+}
+
+/**
+ * 格式化剩餘有效時間文字（例如「剩餘 12 天 4 小時」或「即將到期」）。
+ */
+export function formatRemainingDuration(expiresAt?: string, now: Date = new Date()): string {
+  if (!expiresAt) return '永久有效'
+  const diffMs = new Date(expiresAt).getTime() - now.getTime()
+  if (Number.isNaN(diffMs)) return expiresAt
+  if (diffMs <= 0) return '已到期'
+  const totalMinutes = Math.floor(diffMs / 60000)
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const mins = totalMinutes % 60
+  if (days > 0) return `剩餘 ${days} 天 ${hours} 小時`
+  if (hours > 0) return `剩餘 ${hours} 小時 ${mins} 分鐘`
+  return `剩餘 ${Math.max(1, mins)} 分鐘`
 }
 
 /**

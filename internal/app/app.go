@@ -143,6 +143,7 @@ func runPanelFamily(ctx context.Context, cfg *config.Config, logger *slog.Logger
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	go apiServer.RunProtection(runCtx)
+	go apiServer.RunRedeemExpiryWorker(runCtx)
 	if err := apiServer.StartPlugins(runCtx); err != nil {
 		logger.Warn("初始化 Panel 插件子系統時發生警告", "error", err)
 	}

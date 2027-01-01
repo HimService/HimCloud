@@ -3,7 +3,7 @@ import AnnouncementBar from "@/components/AnnouncementBar.vue"
 import UsageBar from "@/components/UsageBar.vue"
 import {ref,watch,computed,onMounted,onUnmounted} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Cloud,CloudDownload,House,HardDrive,Users,Images,Clock,Star,Link,Inbox,ArrowUpDown,Trash2,ChartPie,Settings,LayoutDashboard,Menu,Search,Bell,Plus,LogOut,Sun,Moon} from 'lucide-vue-next'
+import {Cloud,CloudDownload,House,HardDrive,Users,Images,Clock,Star,Link,Inbox,ArrowUpDown,Trash2,ChartPie,Gift,Settings,LayoutDashboard,Menu,Search,Bell,Plus,LogOut,Sun,Moon} from 'lucide-vue-next'
 import {usePlayer} from '@/stores/player'
 import {useExperience} from '@/stores/experience'
 import {useAuthStore} from '@/stores/auth'
@@ -15,7 +15,7 @@ const player=usePlayer()
 const links=[
  {to:'/',icon:House,title:'首頁'},{to:'/drives',icon:HardDrive,title:'我的硬碟'},{to:'/shared',icon:Users,title:'共用硬碟'},{to:'/photos',icon:Images,title:'相片'},
  {to:'/recent',icon:Clock,title:'最近使用'},{to:'/starred',icon:Star,title:'已加星號'},{to:'/shares',icon:Link,title:'我的分享'},{to:'/requests',icon:Inbox,title:'檔案收集'},
- {to:'/transfers',icon:ArrowUpDown,title:'傳輸中心'},{to:'/remote-downloads',icon:CloudDownload,title:'離線下載'},{to:'/trash',icon:Trash2,title:'垃圾桶'},{to:'/storage',icon:ChartPie,title:'儲存空間'},{to:'/settings',icon:Settings,title:'個人設定'}]
+ {to:'/transfers',icon:ArrowUpDown,title:'傳輸中心'},{to:'/remote-downloads',icon:CloudDownload,title:'離線下載'},{to:'/trash',icon:Trash2,title:'垃圾桶'},{to:'/storage',icon:ChartPie,title:'儲存空間'},{to:'/benefits',icon:Gift,title:'方案與額度'},{to:'/settings',icon:Settings,title:'個人設定'}]
 const small=ref(localStorage.getItem('compactNav')==='1'),drawer=ref(false),profile=ref(false),focused=ref(false),online=ref(navigator.onLine)
 const query=ref(''),search=ref<HTMLInputElement>(),dark=ref(false)
 const usage=computed(()=>auth.drives.reduce((a,d)=>a+d.used_bytes+(d.trash_bytes||0)+(d.version_bytes||0)+(d.reserved_bytes||0),0)),quota=computed(()=>auth.drives.reduce((a,d)=>a+d.quota_bytes,0))

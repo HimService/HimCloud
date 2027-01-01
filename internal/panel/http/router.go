@@ -161,6 +161,30 @@ func (s *Server) StartPlugins(ctx context.Context) error {
 	return s.pluginMgr.Start(ctx)
 }
 
+// RunRedeemExpiryWorker 定期檢查並自動收回已到期的限時空間加成與限時方案升級。
+func (s *Server) RunRedeemExpiryWorker(ctx context.Context) {
+	if s.redeemSvc == nil {
+		return
+	}
+	if n, err := s.redeemSvc.RevertExpiredBenefits(ctx, time.Now().UTC()); err == nil && n > 0 && s.logger != nil {
+		s.logger.Info("啟動時已自動收回過期兌換碼權益", "count", n)
+	}
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := s.redeemSvc.RevertExpiredBenefits(ctx, time.Now().UTC()); err != nil && s.logger != nil {
+				s.logger.Warn("定期收回過期兌換碼權益失敗", "error", err)
+			} else if n > 0 && s.logger != nil {
+				s.logger.Info("已自動收回過期兌換碼權益", "count", n)
+			}
+		}
+	}
+}
+
 // ClosePlugins 安全關閉所有執行中的插件子行程與領域事件匯流排。
 func (s *Server) ClosePlugins() {
 	if s.pluginMgr != nil {
@@ -300,6 +324,7 @@ func (s *Server) Router() http.Handler {
 			authed.With(s.authSvc.RequireSessionOnly).Post("/me/history", s.personalHistory)
 			authed.Get("/me", s.handleMe)
 			authed.Post("/redeem", s.handleUserRedeemCode)
+			authed.Get("/me/redeem-summary", s.handleUserRedeemSummary)
 			authed.Get("/me/activity-logs", s.handleMyActivityLogs)
 			authed.Get("/drives", s.handleListDrives)
 			authed.Get("/drives/shared", s.handleListSharedDrives)
@@ -381,6 +406,7 @@ func (s *Server) Router() http.Handler {
 				adm.Get("/redeem-codes", s.handleAdminListRedeemCodes)
 				adm.Post("/redeem-codes", s.handleAdminCreateRedeemCode)
 				adm.Delete("/redeem-codes/{id}", s.handleAdminRevokeRedeemCode)
+				adm.Get("/redeem-records", s.handleAdminListRedeemRecords)
 				adm.Get("/integrity/runs", s.handleAdminListIntegrityRuns)
 				adm.Post("/integrity/scrub", s.handleAdminRunScrub)
 				adm.Post("/integrity/orphan-gc", s.handleAdminRunOrphanGC)

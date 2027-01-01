@@ -107,6 +107,11 @@ const router = createRouter({
           component: () => import('@/views/SettingsView.vue'),
         },
         {
+          path: 'benefits',
+          name: 'benefits',
+          component: () => import('@/views/BenefitsView.vue'),
+        },
+        {
           path: 'docs/api',
           name: 'api-docs',
           component: () => import('@/views/ApiDocsView.vue'),

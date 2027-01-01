@@ -83,10 +83,10 @@ func (s *Store) CreateRedeemCode(ctx context.Context, rc *domain.RedeemCode) err
 		exp = sql.NullString{String: rc.ExpiresAt.UTC().Format(time.RFC3339), Valid: true}
 	}
 	_, err := s.db.SQL.ExecContext(ctx, `
-		INSERT INTO redeem_codes (id, code, kind, bonus_gb, plan_id, max_uses, used_count, note, created_by, expires_at, revoked, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO redeem_codes (id, code, kind, bonus_gb, plan_id, max_uses, used_count, benefit_days, note, created_by, expires_at, revoked, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rc.ID, strings.ToUpper(strings.TrimSpace(rc.Code)), rc.Kind, rc.BonusGB, rc.PlanID,
-		rc.MaxUses, rc.UsedCount, rc.Note, rc.CreatedBy, exp, boolToInt(rc.Revoked), now.UTC().Format(time.RFC3339))
+		rc.MaxUses, rc.UsedCount, rc.BenefitDays, rc.Note, rc.CreatedBy, exp, boolToInt(rc.Revoked), now.UTC().Format(time.RFC3339))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return domain.ErrConflict
 	}
@@ -95,7 +95,7 @@ func (s *Store) CreateRedeemCode(ctx context.Context, rc *domain.RedeemCode) err
 
 func (s *Store) ListRedeemCodes(ctx context.Context) ([]domain.RedeemCode, error) {
 	rows, err := s.db.SQL.QueryContext(ctx, `
-		SELECT id, code, kind, bonus_gb, plan_id, max_uses, used_count, note, created_by, expires_at, revoked, created_at
+		SELECT id, code, kind, bonus_gb, plan_id, max_uses, used_count, benefit_days, note, created_by, expires_at, revoked, created_at
 		FROM redeem_codes ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -124,15 +124,16 @@ func (s *Store) RevokeRedeemCode(ctx context.Context, id string) error {
 	return nil
 }
 
-// ConsumeRedeemCode 於單一交易內原子性檢查有效性、防單一帳號重複兌換並遞增使用次數。
-func (s *Store) ConsumeRedeemCode(ctx context.Context, code, userID string, now time.Time) (*domain.RedeemCode, error) {
+// ConsumeRedeemCode 於單一交易內原子性檢查有效性、防單一帳號重複兌換並遞增使用次數，並回傳建立的兌換紀錄 ID。
+func (s *Store) ConsumeRedeemCode(ctx context.Context, code, userID string, now time.Time) (*domain.RedeemCode, string, error) {
 	norm := strings.ToUpper(strings.TrimSpace(code))
 	nowStr := now.UTC().Format(time.RFC3339)
 	var consumed *domain.RedeemCode
+	recordID := uuid.NewString()
 
 	err := s.db.WithTx(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, code, kind, bonus_gb, plan_id, max_uses, used_count, note, created_by, expires_at, revoked, created_at
+			SELECT id, code, kind, bonus_gb, plan_id, max_uses, used_count, benefit_days, note, created_by, expires_at, revoked, created_at
 			FROM redeem_codes WHERE code = ?`, norm)
 		rc, err := scanRedeemCode(row)
 		if err != nil {
@@ -168,9 +169,9 @@ func (s *Store) ConsumeRedeemCode(ctx context.Context, code, userID string, now 
 		}
 
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO redeem_records (id, redeem_code_id, user_id, detail, redeemed_at)
-			VALUES (?, ?, ?, ?, ?)`,
-			uuid.NewString(), rc.ID, userID, rc.Kind, nowStr); err != nil {
+			INSERT INTO redeem_records (id, redeem_code_id, code, user_id, kind, bonus_gb, plan_id, benefit_days, detail, redeemed_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			recordID, rc.ID, rc.Code, userID, rc.Kind, rc.BonusGB, rc.PlanID, rc.BenefitDays, rc.Kind, nowStr); err != nil {
 			return err
 		}
 		rc.UsedCount++
@@ -178,9 +179,9 @@ func (s *Store) ConsumeRedeemCode(ctx context.Context, code, userID string, now 
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return consumed, nil
+	return consumed, recordID, nil
 }
 
 func scanRedeemCode(sc scanner) (*domain.RedeemCode, error) {
@@ -188,7 +189,7 @@ func scanRedeemCode(sc scanner) (*domain.RedeemCode, error) {
 	var exp sql.NullString
 	var revoked int
 	var createdAt string
-	if err := sc.Scan(&rc.ID, &rc.Code, &rc.Kind, &rc.BonusGB, &rc.PlanID, &rc.MaxUses, &rc.UsedCount, &rc.Note, &rc.CreatedBy, &exp, &revoked, &createdAt); err != nil {
+	if err := sc.Scan(&rc.ID, &rc.Code, &rc.Kind, &rc.BonusGB, &rc.PlanID, &rc.MaxUses, &rc.UsedCount, &rc.BenefitDays, &rc.Note, &rc.CreatedBy, &exp, &revoked, &createdAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, domain.ErrNotFound
 		}

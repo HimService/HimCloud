@@ -1,10 +1,15 @@
 /**
  * 空間／方案兌換碼 API 封裝模組。
- * 集中管理後台簽發／查詢／撤銷與前台使用者兌換端點，便於後續維護與替換。
+ * 集中管理後台簽發／查詢／撤銷／全站明細與前台使用者兌換與權益摘要端點。
  */
 
 import { apiRequest } from '@/api/client'
-import type { CreateRedeemCodePayload, RedeemCodeItem } from '@/utils/redeemCodes'
+import type {
+  CreateRedeemCodePayload,
+  RedeemCodeItem,
+  RedeemRecordItem,
+  UserRedeemSummary,
+} from '@/utils/redeemCodes'
 import { normalizeRedeemCodeInput } from '@/utils/redeemCodes'
 
 /**
@@ -16,7 +21,15 @@ export async function listAdminRedeemCodes(): Promise<RedeemCodeItem[]> {
 }
 
 /**
- * 管理員簽發新的空間加成或方案升級兌換碼。
+ * 取得全站使用者的兌換明細紀錄（需管理員權限）。
+ */
+export async function listAdminRedeemRecords(): Promise<RedeemRecordItem[]> {
+  const res = await apiRequest<{ records?: RedeemRecordItem[] }>('/api/v1/admin/redeem-records')
+  return res.records || []
+}
+
+/**
+ * 管理員簽發新的空間加成或方案升級兌換碼（支援領取期限與權益時效）。
  */
 export async function createAdminRedeemCode(payload: CreateRedeemCodePayload): Promise<RedeemCodeItem> {
   const res = await apiRequest<{ redeem_code: RedeemCodeItem }>('/api/v1/admin/redeem-codes', {
@@ -28,6 +41,7 @@ export async function createAdminRedeemCode(payload: CreateRedeemCodePayload): P
       plan_id: payload.kind === 'plan_upgrade' ? payload.plan_id.trim() : '',
       max_uses: payload.max_uses,
       expires_in_days: payload.expires_in_days,
+      benefit_days: payload.benefit_days,
       note: payload.note.trim(),
     }),
   })
@@ -44,15 +58,25 @@ export async function revokeAdminRedeemCode(id: string): Promise<void> {
 }
 
 /**
- * 一般使用者兌換空間或方案序號。
+ * 一般使用者兌換空間或方案序號，空間加成時可指定目標個人硬碟 ID。
  */
-export async function redeemCode(rawCode: string): Promise<string> {
+export async function redeemCode(rawCode: string, driveId?: string): Promise<string> {
   const code = normalizeRedeemCodeInput(rawCode)
   const res = await apiRequest<{ message?: string }>('/api/v1/redeem', {
     method: 'POST',
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({
+      code,
+      drive_id: (driveId || '').trim() || undefined,
+    }),
   })
   return res.message || '兌換成功'
+}
+
+/**
+ * 取得目前使用者的空間額度拆解（永久 vs 暫時）、方案狀態與兌換明細。
+ */
+export async function getMyRedeemSummary(): Promise<UserRedeemSummary> {
+  return apiRequest<UserRedeemSummary>('/api/v1/me/redeem-summary')
 }
 
 /**

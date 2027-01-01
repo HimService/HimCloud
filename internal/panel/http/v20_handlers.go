@@ -24,13 +24,14 @@ const oidcStateCookieName = "mycloud_oidc_state"
 func (s *Server) handleUserRedeemCode(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFromContext(r.Context())
 	var req struct {
-		Code string `json:"code"`
+		Code    string `json:"code"`
+		DriveID string `json:"drive_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "無效的請求格式")
 		return
 	}
-	msg, err := s.redeemSvc.Redeem(r.Context(), u, req.Code)
+	msg, err := s.redeemSvc.RedeemWithOptions(r.Context(), u, req.Code, req.DriveID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -47,6 +48,26 @@ func (s *Server) handleUserRedeemCode(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:  time.Now().UTC(),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"message": msg})
+}
+
+func (s *Server) handleUserRedeemSummary(w http.ResponseWriter, r *http.Request) {
+	u := auth.UserFromContext(r.Context())
+	summary, err := s.redeemSvc.GetUserSummary(r.Context(), u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "讀取額度與兌換明細失敗")
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (s *Server) handleAdminListRedeemRecords(w http.ResponseWriter, r *http.Request) {
+	_, _ = s.redeemSvc.RevertExpiredBenefits(r.Context(), time.Now().UTC())
+	records, err := s.fullStore.ListAllRedeemRecords(r.Context(), 200)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "讀取全站兌換明細失敗")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"records": records})
 }
 
 func (s *Server) handleAdminListRedeemCodes(w http.ResponseWriter, r *http.Request) {
