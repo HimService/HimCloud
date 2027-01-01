@@ -1,0 +1,197 @@
+.settings-shell {
+  --line: #dfe6ef;
+  --muted: #53657e;
+  --surface: #fff;
+  --tint: #eff5ff;
+  --ink: #1d55b8;
+  --subtle: #f6f8fc;
+  container: settings / inline-size;
+  max-width: 1340px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.dark .settings-shell {
+  --line: #2a3951;
+  --muted: #a8b9cf;
+  --surface: #0f172a;
+  --tint: #192f54;
+  --ink: #98c4ff;
+  --subtle: #172337;
+}
+.settings-grid { display:grid; grid-template-columns:218px minmax(0,1fr); gap:28px; align-items:start }
+.pref-nav {
+  position:sticky;
+  top:84px;
+  max-height:calc(100dvh - 104px);
+  overflow:auto;
+  scrollbar-width:thin;
+  padding:8px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:16px;
+}
+.pref-nav small {
+  display:block;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:600;
+  padding:14px 12px 6px;
+}
+.pref-nav button {
+  display:flex;
+  align-items:center;
+  gap:11px;
+  width:100%;
+  white-space:nowrap;
+  color:var(--muted);
+  padding:10px 12px;
+  border-radius:10px;
+  font-size:14px;
+  transition:background .15s,color .15s;
+}
+.pref-nav svg { width:17px; height:17px }
+.pref-nav button:hover { background:var(--subtle) }
+.pref-nav button[aria-current] { color:var(--ink); background:var(--tint); font-weight:600 }
+.settings-grid:not(:has(#pref-history)) .jump-history,
+.settings-grid:not(:has(#pref-history,#pref-traffic)) small:has(+ .jump-history) { display:none }
+.pref-content { display:grid; grid-template-columns:minmax(0,1fr); gap:20px }
+.pref-content [id^="pref-"] { scroll-margin-top:108px }
+.pref-content .panel, #pref-traffic > div {
+  padding:clamp(16px,2.4cqi,28px);
+  border-color:var(--line);
+  box-shadow:0 2px 5px #0f172a04;
+}
+.pref-content h2 {
+  grid-column:1/-1;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  font-size:18px;
+  font-weight:650;
+}
+.pref-content h2 svg, .pref-content .traffic-icon {
+  width:34px;
+  height:34px;
+  padding:7px;
+  border-radius:11px;
+  color:var(--ink);
+  background:var(--tint);
+}
+.pref-content fieldset h2:not(:first-child) { border-top:1px solid var(--line); margin-top:6px; padding-top:22px }
+.pref-content :is(.text-slate-500,.text-slate-400,small) { color:var(--muted) }
+.pref-content :is(.text-xs,small) { font-size:13px; line-height:1.6 }
+.profile-strip {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:16px;
+  background:linear-gradient(110deg,var(--tint),var(--subtle));
+  padding:18px;
+  border-radius:14px;
+}
+.pref-avatar {
+  display:grid;
+  place-items:center;
+  width:62px;
+  height:62px;
+  background:#2563eb;
+  color:white;
+  border-radius:50%;
+  font-size:26px;
+  font-weight:600;
+  overflow:hidden;
+}
+.pref-avatar img { width:100%; height:100%; object-fit:cover }
+.pref-content :is(fieldset,label,select,input) { min-width:0; max-width:100% }
+.pref-content :is(.field,input:not([type=checkbox]),select) {
+  border-color:var(--line);
+  border-radius:10px;
+  min-height:40px;
+  background-color:var(--surface);
+}
+.settings-shell :is(input,select,button,a,summary):focus-visible {
+  outline:2px solid var(--ink);
+  outline-offset:2px;
+}
+.pref-content :is(button,a,.cursor-pointer) { transition:background-color .16s,border-color .16s }
+.pref-content :is(button,a,label).field:hover { background:var(--tint); color:var(--ink) }
+.pref-content button:disabled { opacity:.45 }
+.switch-list { grid-column:1/-1 }
+.switch-list label {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-height:48px;
+  cursor:pointer;
+}
+.switch-list label + label, .device-row + .device-row { border-top:1px solid var(--line) }
+.switch-list input { order:1 }
+.pref-content :is(.switch-list,.developer-option) input {
+  appearance:none;
+  flex:none;
+  width:40px;
+  height:23px;
+  border-radius:24px;
+  background:#8494aa;
+  padding:3px;
+  cursor:pointer;
+  transition:background .18s;
+}
+.pref-content :is(.switch-list,.developer-option) input:checked { background:#2563eb }
+.pref-content :is(.switch-list,.developer-option) input::before {
+  content:"";
+  display:block;
+  width:17px;
+  height:17px;
+  background:white;
+  border-radius:50%;
+  box-shadow:0 1px 3px #0002;
+  transition:transform .18s;
+}
+.pref-content :is(.switch-list,.developer-option) input:checked::before { transform:translateX(17px) }
+.developer-option, .key-form, .pref-empty, .pref-content details {
+  border-radius:12px;
+  background:var(--subtle);
+  padding:16px;
+}
+.developer-option { cursor:pointer }
+.pref-content details summary { font-size:14px; color:var(--ink) }
+.device-row { padding-block:12px; margin:0 }
+.device-current { font-size:12px; background:var(--tint); color:var(--ink); border-radius:20px; padding:5px 10px; white-space:nowrap }
+.pref-empty { color:var(--muted); text-align:center; font-size:14px }
+.pref-content .traffic-icon { float:right }
+#pref-traffic > div:last-child .traffic-icon { color:#047857; background:#d1fae5 }
+.pref-content .key-form label {
+  padding:6px 10px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--surface);
+}
+.pref-content .key-form label:has(:checked) { color:var(--ink); border-color:currentColor; background:var(--tint) }
+.pref-content .flex { flex-wrap:wrap; row-gap:10px }
+.pref-content .device-row { flex-wrap:nowrap }
+.pref-content button { max-width:100% }
+.pref-content .shrink-0 { max-width:100% }
+.dark .pref-content .text-blue-600 { color:var(--ink) }
+.dark .pref-content .text-rose-600 { color:#fda4af }
+@container settings (width < 900px) {
+  .settings-grid { grid-template-columns:minmax(0,1fr); gap:14px }
+  .pref-nav { display:flex; top:64px; z-index:10; gap:4px; padding:6px; scrollbar-width:thin }
+  .pref-nav small { display:none }
+  .pref-nav button { width:auto; flex:none }
+  .pref-content [id^="pref-"] { scroll-margin-top:150px }
+}
+@container settings (width < 540px) {
+  .pref-content fieldset, #pref-traffic { grid-template-columns:minmax(0,1fr) }
+  .developer-option { grid-column:1/-1 }
+  .pref-content .device-row svg { display:none }
+  .profile-strip { padding:12px; gap:10px }
+  .profile-strip > .grow { flex-basis:55% }
+  .pref-content .key-form input:not([type=checkbox]) { width:100%; flex-basis:100% }
+  .pref-content .key-form button { width:100% }
+  .pref-content .flex > .shrink-0 { flex-shrink:1 }
+}
+@media (forced-colors:active) {
+  .pref-content :is(.switch-list,.developer-option) input { appearance:auto }
+  .pref-content :is(.switch-list,.developer-option) input::before { display:none }
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ShieldCheck} from 'lucide-vue-next'
+import {ShieldCheck, UserRound, Palette, Globe, Bell, Monitor, CodeXml, LockKeyhole} from 'lucide-vue-next'
 import {ref,onMounted,nextTick} from 'vue'
 import {useExperience} from '@/stores/experience'
 import {useAuthStore} from '@/stores/auth'
@@ -83,35 +83,58 @@ function reorder(i:number,j:number){
 onMounted(()=>void devices())
 </script>
 <template>
-<section class="panel space-y-4">
- <h2 class="section-title">個人偏好</h2>
- <p class="text-sm text-slate-500">{{auth.user?.username}} · {{auth.user?.email}} · 變更會自動儲存至帳號</p>
- <div class="flex gap-3 items-center"><label class="field cursor-pointer">更換頭像<input type="file" hidden accept="image/jpeg,image/png,image/webp" @change="avatar"></label><button v-if="ux.prefs.avatar" @click="ux.prefs.avatar='';ux.save()">移除</button></div>
+<section class="panel space-y-5">
+ <h2 id="pref-profile"><UserRound />個人資料</h2>
+ <div class="profile-strip">
+  <div class="pref-avatar">
+   <img v-if="typeof ux.prefs.avatar==='string' && ux.prefs.avatar.startsWith('data:image/jpeg;base64,')" :src="ux.prefs.avatar" alt="">
+   <template v-else>{{(ux.prefs.nickname||auth.user?.username||'').slice(0,1).toUpperCase()}}</template>
+  </div>
+  <div class="grow min-w-0"><strong>{{auth.user?.username}}</strong><p class="text-sm text-slate-500">{{auth.user?.email}}</p></div>
+  <div class="flex gap-3 items-center"><label class="field cursor-pointer">更換頭像<input type="file" hidden accept="image/jpeg,image/png,image/webp" @change="avatar"></label><button v-if="ux.prefs.avatar" @click="ux.prefs.avatar='';ux.save()">移除</button></div>
+
+ </div>
+ <p class="text-sm text-slate-500">偏好變更會自動儲存至帳號</p>
  <fieldset :disabled="!ux.ready" class="grid gap-4 sm:grid-cols-2 text-sm" @change="ux.save()">
+
  <label>顯示名稱<input class="field" v-model="ux.prefs.nickname" maxlength="32" :placeholder="auth.user?.username"></label>
  <label>登入後開啟<select v-model="ux.prefs.start" class="field"><option value="/">首頁</option><option value="/drives">我的硬碟</option><option v-for="d in auth.drives" :key="d.id" :value="'/drives/'+d.id">{{d.name}}</option></select></label>
+ <h2 id="pref-appearance"><Palette />外觀與介面</h2>
  <label>外觀<select v-model="ux.prefs.theme" class="field"><option value="default">預設</option><option value="light">淺色</option><option value="dark">深色</option><option value="system">跟隨系統</option></select></label>
  <label>最近使用筆數<select v-model="ux.prefs.recent" class="field"><option v-for="n in [4,8,12,20,30]" :key="n" :value="n">{{n}}</option></select></label>
  <label>預設檢視<select v-model="ux.prefs.view" class="field"><option v-for="v in ['清單','緊湊','詳細','網格','大型縮圖']" :key="v">{{v}}</option></select></label>
  <label>預設排序<select v-model="ux.prefs.sort" class="field"><option>名稱</option><option>大小</option><option>更新時間</option></select></label>
- <label>活動時間格式<select v-model="ux.prefs.locale" class="field"><option>zh-TW</option><option>en-US</option><option>ja-JP</option></select></label>
- <label>活動時區<select v-model="ux.prefs.zone" class="field"><option>Asia/Taipei</option><option>Asia/Hong_Kong</option><option>Asia/Tokyo</option><option>UTC</option><option>America/New_York</option></select></label>
+ <div class="switch-list">
  <label><input type="checkbox" v-model="ux.prefs.showDrives"> 首頁顯示硬碟</label>
  <label><input type="checkbox" v-model="ux.prefs.showPins"> 首頁顯示快速存取</label>
  <label><input type="checkbox" v-model="ux.prefs.showRecent"> 首頁顯示最近使用</label>
- <label><input type="checkbox" v-model="ux.prefs.audio"> 上傳完成提示音</label>
- <label><input type="checkbox" v-model="ux.prefs.alerts"> 未讀活動提醒</label>
- <!-- 開發者模式：開啟後於硬碟卡片、檔案列表與詳細資料顯示可一鍵複製的 ID / API 片段 -->
- <label class="sm:col-span-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 p-3">
-  <span class="flex items-center gap-2 font-medium"><input type="checkbox" v-model="ux.prefs.developerMode"> 開發者模式</span>
-  <small class="block mt-1 text-slate-500">開啟後，硬碟卡片、資料夾工具列、檔案詳細資料與右鍵選單會直接顯示硬碟 ID、資料夾 / 檔案 ID、WebDAV / S3 位址與 cURL 範例，點一下即可複製。範例使用 <code>$MYCLOUD_API_KEY</code> 佔位，不會帶出真實金鑰。</small>
- </label>
+ </div>
  </fieldset>
  <div class="flex flex-wrap gap-2 items-center text-sm">首頁順序
  <div v-for="(s,i) in ux.prefs.order" :key="s" class="field flex gap-3"><button :disabled="i===0" @click="reorder(i,i-1)">←</button>{{s}}<button :disabled="i===2" @click="reorder(i,i+1)">→</button></div></div>
  <div class="flex gap-3 flex-wrap"><button class="field" @click="ux.prefs.history=[];ux.save()">清除搜尋紀錄</button><RouterLink to="/transfers" class="field">傳輸偏好</RouterLink><RouterLink to="/storage" class="field">儲存空間</RouterLink></div>
+
 </section>
-<section class="panel space-y-3">
+<section class="panel">
+ <fieldset :disabled="!ux.ready" class="grid gap-4 sm:grid-cols-2 text-sm" @change="ux.save()">
+ <h2 id="pref-region"><Globe />地區與時間</h2>
+ <label>活動時間格式<select v-model="ux.prefs.locale" class="field"><option>zh-TW</option><option>en-US</option><option>ja-JP</option></select></label>
+ <label>活動時區<select v-model="ux.prefs.zone" class="field"><option>Asia/Taipei</option><option>Asia/Hong_Kong</option><option>Asia/Tokyo</option><option>UTC</option><option>America/New_York</option></select></label>
+ <h2 id="pref-notifications"><Bell />通知設定</h2>
+ <div class="switch-list">
+ <label><input type="checkbox" v-model="ux.prefs.audio"> 上傳完成提示音</label>
+ <label><input type="checkbox" v-model="ux.prefs.alerts"> 未讀活動提醒</label>
+ </div>
+ <h2 id="pref-developer"><CodeXml />開發者模式</h2>
+ <label class="developer-option sm:col-span-2">
+  <span class="flex items-center gap-2 font-medium"><input type="checkbox" v-model="ux.prefs.developerMode"> 顯示開發者資訊</span>
+  <small class="block mt-1 text-slate-500">開啟後，硬碟卡片、資料夾工具列、檔案詳細資料與右鍵選單會直接顯示硬碟 ID、資料夾 / 檔案 ID、WebDAV / S3 位址與 cURL 範例，點一下即可複製。範例使用 <code>$MYCLOUD_API_KEY</code> 佔位，不會帶出真實金鑰。</small>
+ </label>
+
+ </fieldset>
+</section>
+<section class="panel space-y-4">
+ <h2 id="pref-account"><LockKeyhole />帳號安全</h2>
  <details><summary class="cursor-pointer font-semibold">修改電子郵件或密碼</summary>
  <form @submit.prevent="submitAccount" class="mt-3"><fieldset :disabled="saving" class="grid gap-3">
  <input v-model="email" class="field" type="email" autocomplete="email" required placeholder="電子郵件">
@@ -134,10 +157,10 @@ onMounted(()=>void devices())
  </Teleport>
 </section>
 <section class="panel space-y-3">
- <h2 class="section-title">登入裝置</h2>
- <div v-for="d in sessions?.devices" :key="d.id" class="text-sm flex items-center gap-4">
+ <h2 id="pref-devices"><Monitor />登入裝置</h2>
+ <div v-for="d in sessions?.devices" :key="d.id" class="device-row text-sm flex items-center gap-4"><Monitor class="size-5 shrink-0 text-slate-500"/>
  <div class="min-w-0 flex-1"><p class="truncate" :title="d.user_agent">{{d.user_agent||'未知裝置'}}</p><small>{{d.ip_address}} · {{new Date(d.created_at).toLocaleString()}}</small></div>
- <span v-if="d.id===sessions?.current" class="text-emerald-600">目前裝置</span><button v-else class="field" @click="devices(d.id)">登出</button>
+ <span v-if="d.id===sessions?.current" class="device-current">目前裝置</span><button v-else class="field" @click="devices(d.id)">登出</button>
  </div>
 </section>
 </template>
