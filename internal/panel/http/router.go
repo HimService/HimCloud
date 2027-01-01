@@ -238,7 +238,8 @@ func (s *Server) Router() http.Handler {
 	// Panel REST API v1（統一限制請求體上限為 6 MiB，涵蓋 4 MiB 品牌圖片與 5 MiB 線上編輯並阻擋超大 Body DoS）
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(s.maxBodySizeMiddleware(6 << 20))
-		// 初始化安裝精靈（公開）
+		// 初始化安裝精靈與健康檢查（公開）
+		api.Get("/health", s.handleHealth)
 		api.Get("/branding", s.getBranding)
 		api.Get("/setup/status", s.handleSetupStatus)
 		api.Post("/setup/initialize", s.handleSetupInitialize)

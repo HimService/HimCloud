@@ -104,18 +104,46 @@
 
     <!-- 即時更新進度與步驟日誌 -->
     <div
-      v-if="status && (isBusy || status.state === 'restarting' || status.state === 'error' || status.state === 'webhook_triggered' || status.logs.length > 0)"
+      v-if="status && (isBusy || status.state === 'restarting' || status.state === 'error' || status.state === 'webhook_triggered' || reconnectPhase !== 'idle' || status.logs.length > 0)"
       class="p-5 rounded-2xl bg-white dark:bg-slate-900 border shadow-sm space-y-3"
-      :class="status.state === 'error' ? 'border-rose-300 dark:border-rose-800' : 'border-blue-200 dark:border-blue-900/60'"
+      :class="
+        status.state === 'error'
+          ? 'border-rose-300 dark:border-rose-800'
+          : reconnectPhase === 'reconnected'
+            ? 'border-emerald-300 dark:border-emerald-800'
+            : 'border-blue-200 dark:border-blue-900/60'
+      "
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-          <Loader2 v-if="isBusy || waitingReconnect" class="size-4 animate-spin text-blue-600" />
-          <span>{{ waitingReconnect ? '服務正在重啟，等待自動重新連線...' : status.stage_message }}</span>
+          <CheckCircle2 v-if="reconnectPhase === 'reconnected'" class="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <Loader2 v-else-if="isBusy || reconnectPhase === 'waiting'" class="size-4 animate-spin text-blue-600 shrink-0" />
+          <span>{{ progressHeadingText }}</span>
         </div>
-        <span class="text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400">
-          {{ status.progress_percent }}%
-        </span>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="reconnectPhase === 'reconnected'"
+            type="button"
+            class="px-3 py-1 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+            @click="reloadPageNow"
+          >
+            立即重新載入
+          </button>
+          <button
+            v-else-if="reconnectPhase === 'waiting' && reconnectAttempts >= 3"
+            type="button"
+            class="px-3 py-1 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            @click="reloadPageNow"
+          >
+            手動重新整理
+          </button>
+          <span
+            class="text-xs font-semibold tabular-nums"
+            :class="reconnectPhase === 'reconnected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'"
+          >
+            {{ status.progress_percent }}%
+          </span>
+        </div>
       </div>
       <div class="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
         <div
@@ -430,9 +458,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { Download, Loader2, RefreshCw, RotateCcw, Webhook } from 'lucide-vue-next'
+import { CheckCircle2, Download, Loader2, RefreshCw, RotateCcw, Webhook } from 'lucide-vue-next'
 import { apiRequest, formatBytes } from '@/api/client'
 import { useConfirm } from '@/composables/useConfirm'
+import {
+  RECONNECT_INITIAL_DELAY_MS,
+  RECONNECT_POLL_INTERVAL_MS,
+  RECONNECT_RELOAD_DELAY_MS,
+  buildHealthCheckUrl,
+  formatReconnectStatusText,
+  isHealthPayloadReady,
+  type ReconnectPhase,
+} from '@/utils/updateReconnect'
 
 interface ReleaseInfo {
   tag_name: string
@@ -505,7 +542,8 @@ const status = ref<UpdateStatus | null>(null)
 const checking = ref(false)
 const saving = ref(false)
 const triggeringWebhook = ref(false)
-const waitingReconnect = ref(false)
+const reconnectPhase = ref<ReconnectPhase>('idle')
+const reconnectAttempts = ref(0)
 const errorMessage = ref('')
 const successMessage = ref('')
 const clearGitHubToken = ref(false)
@@ -524,12 +562,22 @@ const form = reactive({
 })
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let reconnectDelayTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectTimer: ReturnType<typeof setInterval> | null = null
+let reloadTimer: ReturnType<typeof setTimeout> | null = null
 
 const isBusy = computed(() => {
   const st = status.value?.state
   return st === 'checking' || st === 'downloading' || st === 'extracting' || st === 'applying'
 })
+
+const progressHeadingText = computed(() =>
+  formatReconnectStatusText(
+    reconnectPhase.value,
+    reconnectAttempts.value,
+    status.value?.stage_message || '',
+  ),
+)
 
 const deploymentModeLabel = computed(() => {
   const mode = status.value?.environment.deployment_mode
@@ -605,26 +653,72 @@ function stopPolling() {
   }
 }
 
-function startReconnectWatch() {
-  if (reconnectTimer !== null) return
-  waitingReconnect.value = true
-  // 等待舊行程完成關閉，再每 2 秒探測 /api/v1/health，恢復後自動重新載入頁面套用新前端
-  setTimeout(() => {
-    reconnectTimer = setInterval(async () => {
-      try {
-        const res = await fetch('/api/v1/health', { cache: 'no-store' })
-        if (res.ok) {
-          if (reconnectTimer !== null) {
-            clearInterval(reconnectTimer)
-            reconnectTimer = null
-          }
-          window.location.reload()
-        }
-      } catch {
-        // 尚在重啟中，繼續等待下一次探測
+function clearReconnectTimers() {
+  if (reconnectDelayTimer !== null) {
+    clearTimeout(reconnectDelayTimer)
+    reconnectDelayTimer = null
+  }
+  if (reconnectTimer !== null) {
+    clearInterval(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (reloadTimer !== null) {
+    clearTimeout(reloadTimer)
+    reloadTimer = null
+  }
+}
+
+function reloadPageNow() {
+  clearReconnectTimers()
+  window.location.reload()
+}
+
+async function probeServiceHealth() {
+  if (reconnectPhase.value !== 'waiting') return
+  reconnectAttempts.value += 1
+  try {
+    const res = await fetch(buildHealthCheckUrl(), { cache: 'no-store' })
+    if (!res.ok) return
+    const payload = await res.json().catch(() => null)
+    if (!isHealthPayloadReady(payload)) return
+
+    // 確認服務已恢復：先於畫面顯示「已重新連線」與日誌，再短暫延遲自動重載套用新前端
+    clearReconnectTimers()
+    reconnectPhase.value = 'reconnected'
+    successMessage.value = '服務已重新連線！正在重新載入頁面以套用最新版本...'
+    if (status.value) {
+      status.value = {
+        ...status.value,
+        logs: [
+          ...status.value.logs,
+          {
+            timestamp: new Date().toISOString(),
+            level: 'info',
+            message: '服務已重新連線，正在自動重新載入頁面套用最新版本...',
+          },
+        ],
       }
-    }, 2000)
-  }, 2500)
+    }
+    reloadTimer = setTimeout(() => {
+      window.location.reload()
+    }, RECONNECT_RELOAD_DELAY_MS)
+  } catch {
+    // 尚在重啟中，繼續等待下一次探測
+  }
+}
+
+function startReconnectWatch() {
+  if (reconnectPhase.value !== 'idle') return
+  reconnectPhase.value = 'waiting'
+  reconnectAttempts.value = 0
+  // 等待舊行程完成關閉，再定時探測 /health，恢復後明確顯示「已重新連線」並自動重新載入
+  reconnectDelayTimer = setTimeout(() => {
+    reconnectDelayTimer = null
+    void probeServiceHealth()
+    reconnectTimer = setInterval(() => {
+      void probeServiceHealth()
+    }, RECONNECT_POLL_INTERVAL_MS)
+  }, RECONNECT_INITIAL_DELAY_MS)
 }
 
 async function checkUpdates() {
@@ -764,9 +858,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopPolling()
-  if (reconnectTimer !== null) {
-    clearInterval(reconnectTimer)
-    reconnectTimer = null
-  }
+  clearReconnectTimers()
 })
 </script>
