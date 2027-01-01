@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/mycloud/mycloud/internal/panel/domain"
+	"github.com/mycloud/mycloud/internal/shared/netutil"
 )
 
 const SettingKey = "feature_settings_v1"
@@ -162,6 +163,21 @@ type AdvancedStorageSettings struct {
 	HasExternalS3Secret     bool   `json:"has_external_s3_secret,omitempty"`
 }
 
+// CloudflareSettings 控制 Cloudflare 免費隧道真實 IP 信任代理與 Turnstile 人機驗證防護。
+type CloudflareSettings struct {
+	TrustLocalCloudflared    bool     `json:"trust_local_cloudflared"`    // 自動信任本機 cloudflared 迴路 (127.0.0.1/32, ::1/128)
+	TrustCloudflareCIDRs     bool     `json:"trust_cloudflare_cidrs"`     // 自動信任 Cloudflare 官方邊緣 IPv4/IPv6 網段
+	ExtraTrustedProxies      []string `json:"extra_trusted_proxies"`      // 額外受信任代理 IP / CIDR（例如 Docker bridge 網段）
+	TurnstileEnabled         bool     `json:"turnstile_enabled"`          // 啟用 Cloudflare Turnstile 人機驗證
+	TurnstileSiteKey         string   `json:"turnstile_site_key"`         // 公開 Site Key
+	TurnstileSecretKey       string   `json:"turnstile_secret_key,omitempty"` // 機密 Secret Key（讀取給前端時清空）
+	HasTurnstileSecret       bool     `json:"has_turnstile_secret,omitempty"`
+	TurnstileProtectLogin    bool     `json:"turnstile_protect_login"`
+	TurnstileProtectRegister bool     `json:"turnstile_protect_register"`
+	TurnstileProtectForgot   bool     `json:"turnstile_protect_forgot"`
+	TurnstileProtectShare    bool     `json:"turnstile_protect_share"`
+}
+
 // Settings 聚合所有可由管理員後台即時開關與限制的功能設定。
 type Settings struct {
 	Registration   RegistrationSettings    `json:"registration"`
@@ -179,6 +195,7 @@ type Settings struct {
 	Media          MediaSettings           `json:"media"`
 	Integrations   IntegrationSettings     `json:"integrations"`
 	Storage        AdvancedStorageSettings `json:"storage"`
+	Cloudflare     CloudflareSettings      `json:"cloudflare"`
 }
 
 // PublicSettings 為公開給前端登入／導覽列使用的非敏感功能開關子集。
@@ -206,6 +223,12 @@ type PublicSettings struct {
 	WOPIEnabled               bool   `json:"wopi_enabled"`
 	AtRestEncryptionEnabled   bool   `json:"at_rest_encryption_enabled"`
 	ReplicationEnabled        bool   `json:"replication_enabled"`
+	TurnstileEnabled          bool   `json:"turnstile_enabled"`
+	TurnstileSiteKey          string `json:"turnstile_site_key,omitempty"`
+	TurnstileProtectLogin     bool   `json:"turnstile_protect_login"`
+	TurnstileProtectRegister  bool   `json:"turnstile_protect_register"`
+	TurnstileProtectForgot    bool   `json:"turnstile_protect_forgot"`
+	TurnstileProtectShare     bool   `json:"turnstile_protect_share"`
 }
 
 // DefaultSettings 回傳安全保守的系統預設開關。
@@ -302,6 +325,16 @@ func DefaultSettings() Settings {
 			ExternalS3Enabled:       false,
 			ExternalS3Region:        "auto",
 		},
+		Cloudflare: CloudflareSettings{
+			TrustLocalCloudflared:    false,
+			TrustCloudflareCIDRs:     false,
+			ExtraTrustedProxies:      []string{},
+			TurnstileEnabled:         false,
+			TurnstileProtectLogin:    false,
+			TurnstileProtectRegister: true,
+			TurnstileProtectForgot:   true,
+			TurnstileProtectShare:    false,
+		},
 	}
 }
 
@@ -331,6 +364,12 @@ func (s Settings) Public() PublicSettings {
 		WOPIEnabled:               s.Integrations.WOPIEnabled,
 		AtRestEncryptionEnabled:   s.Storage.AtRestEncryptionEnabled,
 		ReplicationEnabled:        s.Storage.ReplicationEnabled,
+		TurnstileEnabled:          s.Cloudflare.TurnstileEnabled && strings.TrimSpace(s.Cloudflare.TurnstileSiteKey) != "" && strings.TrimSpace(s.Cloudflare.TurnstileSecretKey) != "",
+		TurnstileSiteKey:          strings.TrimSpace(s.Cloudflare.TurnstileSiteKey),
+		TurnstileProtectLogin:     s.Cloudflare.TurnstileProtectLogin,
+		TurnstileProtectRegister:  s.Cloudflare.TurnstileProtectRegister,
+		TurnstileProtectForgot:    s.Cloudflare.TurnstileProtectForgot,
+		TurnstileProtectShare:     s.Cloudflare.TurnstileProtectShare,
 	}
 }
 
@@ -360,6 +399,10 @@ func (s Settings) Masked() Settings {
 	if out.Storage.ExternalS3SecretKey != "" {
 		out.Storage.HasExternalS3Secret = true
 		out.Storage.ExternalS3SecretKey = ""
+	}
+	if out.Cloudflare.TurnstileSecretKey != "" {
+		out.Cloudflare.HasTurnstileSecret = true
+		out.Cloudflare.TurnstileSecretKey = ""
 	}
 	return out
 }
@@ -478,6 +521,30 @@ func (s *Settings) NormalizeAndValidate() error {
 	s.Storage.ExternalS3Region = strings.TrimSpace(s.Storage.ExternalS3Region)
 	if s.Storage.ExternalS3Region == "" {
 		s.Storage.ExternalS3Region = "auto"
+	}
+
+	// Cloudflare 代理與 Turnstile 正規化與格式驗證
+	s.Cloudflare.TurnstileSiteKey = strings.TrimSpace(s.Cloudflare.TurnstileSiteKey)
+	s.Cloudflare.TurnstileSecretKey = strings.TrimSpace(s.Cloudflare.TurnstileSecretKey)
+	cleanProxies := make([]string, 0, len(s.Cloudflare.ExtraTrustedProxies))
+	seenProxy := make(map[string]struct{}, len(s.Cloudflare.ExtraTrustedProxies))
+	for _, raw := range s.Cloudflare.ExtraTrustedProxies {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if _, dup := seenProxy[item]; dup {
+			continue
+		}
+		seenProxy[item] = struct{}{}
+		cleanProxies = append(cleanProxies, item)
+	}
+	if _, err := netutil.ParseCIDRList(cleanProxies); err != nil {
+		return err
+	}
+	s.Cloudflare.ExtraTrustedProxies = cleanProxies
+	if s.Cloudflare.TurnstileEnabled && (s.Cloudflare.TurnstileSiteKey == "" || s.Cloudflare.TurnstileSecretKey == "") {
+		return errors.New("啟用 Cloudflare Turnstile 時必須填寫 Site Key 與 Secret Key")
 	}
 	return nil
 }
@@ -600,12 +667,16 @@ func (m *Manager) Save(ctx context.Context, next Settings, clearSMTPPassword, cl
 	if next.Storage.ExternalS3SecretKey == "" && !s3EndpointChanged {
 		next.Storage.ExternalS3SecretKey = prev.Storage.ExternalS3SecretKey
 	}
+	if next.Cloudflare.TurnstileSecretKey == "" {
+		next.Cloudflare.TurnstileSecretKey = prev.Cloudflare.TurnstileSecretKey
+	}
 	next.SMTP.HasPassword = false
 	next.Metrics.HasToken = false
 	next.Notifications.HasTelegramToken = false
 	next.Auth.HasOIDCClientSecret = false
 	next.Integrations.HasAria2Secret = false
 	next.Storage.HasExternalS3Secret = false
+	next.Cloudflare.HasTurnstileSecret = false
 
 	if err := next.NormalizeAndValidate(); err != nil {
 		return Settings{}, err

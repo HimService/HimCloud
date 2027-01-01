@@ -2,12 +2,19 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { apiRequest } from '@/api/client'
 import { requestArchiveDownloadTicket, triggerBrowserDownload } from '@/utils/archiveDownload'
+import {
+  DEFAULT_RANGE_SEGMENT_BYTES,
+  MAX_BLOB_FALLBACK_BYTES,
+  downloadWithRangeResume,
+  tryOpenDiskWritableStream,
+} from '@/utils/resumableDownload'
 
 export type DownloadTaskKind = 'file' | 'archive'
 
 export type DownloadTaskStatus =
   | 'preparing'
   | 'packing'
+  | 'downloading'
   | 'completed'
   | 'cancelled'
   | 'failed'
@@ -38,6 +45,7 @@ export interface DownloadTask {
   downloadUrl: string
   statusUrl: string
   errorMessage: string
+  retries?: number
   createdAt: number
 }
 
@@ -74,14 +82,18 @@ export const useDownloadStore = defineStore('downloads', () => {
   const tasks = ref<DownloadTask[]>([])
   const minimized = ref(false)
 
-  // 管理每筆 ZIP 封存任務的輪詢計時器與連續失敗次數
+  // 管理每筆 ZIP 封存任務的輪詢計時器與連續失敗次數，以及分段續傳下載的 AbortController
   const pollTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const pollErrors = new Map<string, number>()
+  const abortControllers = new Map<string, AbortController>()
 
   const hasTasks = computed(() => tasks.value.length > 0)
 
   const activeCount = computed(
-    () => tasks.value.filter((t) => t.status === 'preparing' || t.status === 'packing').length,
+    () =>
+      tasks.value.filter(
+        (t) => t.status === 'preparing' || t.status === 'packing' || t.status === 'downloading',
+      ).length,
   )
 
   const headerSummary = computed(() => {
@@ -209,6 +221,7 @@ export const useDownloadStore = defineStore('downloads', () => {
 
   /**
    * 發起單一檔案下載並在右下角浮動視窗顯示狀態。
+   * 檔案 >= 8 MiB 時自動啟用 HTTP Range 分段續傳與票券自動續簽（對抗 Cloudflare 免費隧道斷線）。
    */
   async function startFileDownload(fileId: string, fileName: string, sizeBytes = 0): Promise<void> {
     const task = pushTask({
@@ -224,23 +237,105 @@ export const useDownloadStore = defineStore('downloads', () => {
       downloadUrl: '',
       statusUrl: '',
       errorMessage: '',
+      retries: 0,
     })
 
+    const fetchTicket = async () => {
+      const res = await apiRequest<{ url: string; file?: { size_bytes?: number } }>(
+        `/api/v1/files/${fileId}/download-ticket`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ purpose: 'download' }),
+        },
+      )
+      return {
+        url: res.url,
+        totalBytes: res.file?.size_bytes || sizeBytes,
+      }
+    }
+
     try {
-      const res = await apiRequest<{ url: string }>(`/api/v1/files/${fileId}/download-ticket`, {
-        method: 'POST',
-        body: JSON.stringify({ purpose: 'download' }),
+      const initialTicket = await fetchTicket()
+      task.downloadUrl = initialTicket.url
+      const knownSize = initialTicket.totalBytes || sizeBytes
+      if (knownSize > 0) {
+        task.totalBytes = knownSize
+      }
+
+      // 小檔（< 8 MiB）直接交由瀏覽器原生下載，減少額外開銷
+      if (knownSize < DEFAULT_RANGE_SEGMENT_BYTES) {
+        triggerBrowserDownload(initialTicket.url, fileName)
+        task.processedEntries = 1
+        task.processedBytes = knownSize
+        task.percent = 100
+        task.status = 'completed'
+        return
+      }
+
+      // 超大檔（> 256 MiB）優先嘗試 File System Access API 零記憶體串流落盤；若瀏覽器不支援則回退原生下載
+      let writable: Awaited<ReturnType<typeof tryOpenDiskWritableStream>> = null
+      if (knownSize > MAX_BLOB_FALLBACK_BYTES) {
+        try {
+          writable = await tryOpenDiskWritableStream(fileName)
+        } catch (pickerErr) {
+          if (pickerErr instanceof DOMException && pickerErr.name === 'AbortError') {
+            task.status = 'cancelled'
+            task.errorMessage = '已取消另存新檔'
+            return
+          }
+          writable = null
+        }
+        if (!writable) {
+          triggerBrowserDownload(initialTicket.url, fileName)
+          task.processedEntries = 1
+          task.processedBytes = knownSize
+          task.percent = 100
+          task.status = 'completed'
+          return
+        }
+      }
+
+      const controller = new AbortController()
+      abortControllers.set(task.id, controller)
+      task.status = 'downloading'
+
+      const result = await downloadWithRangeResume({
+        fileName,
+        initialTicket,
+        refreshTicket: fetchTicket,
+        signal: controller.signal,
+        writableStream: writable ?? undefined,
+        onProgress: (p) => {
+          task.processedBytes = p.downloadedBytes
+          if (p.totalBytes > 0) task.totalBytes = p.totalBytes
+          task.percent = p.percent
+          task.retries = p.retries
+        },
       })
-      task.downloadUrl = res.url
-      triggerBrowserDownload(res.url, fileName)
+
+      if (result.blob) {
+        const blobUrl = URL.createObjectURL(result.blob)
+        triggerBrowserDownload(blobUrl, fileName)
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
+      }
+
       task.processedEntries = 1
-      task.processedBytes = sizeBytes
+      task.processedBytes = result.totalBytes
+      task.totalBytes = result.totalBytes
+      task.retries = result.retries
       task.percent = 100
       task.status = 'completed'
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        task.status = 'cancelled'
+        task.errorMessage = '已取消分段下載'
+        return
+      }
       task.status = 'failed'
       task.errorMessage = err instanceof Error ? err.message : '取得下載連結失敗'
       throw err
+    } finally {
+      abortControllers.delete(task.id)
     }
   }
 
@@ -302,14 +397,23 @@ export const useDownloadStore = defineStore('downloads', () => {
     }
   }
 
-  function dismissTask(taskId: string) {
+  function cancelTask(taskId: string) {
+    const ctrl = abortControllers.get(taskId)
+    if (ctrl) {
+      ctrl.abort()
+      abortControllers.delete(taskId)
+    }
     stopPolling(taskId)
+  }
+
+  function dismissTask(taskId: string) {
+    cancelTask(taskId)
     tasks.value = tasks.value.filter((t) => t.id !== taskId)
   }
 
   function clearAll() {
     for (const t of tasks.value) {
-      stopPolling(t.id)
+      cancelTask(t.id)
     }
     tasks.value = []
     minimized.value = false
@@ -328,6 +432,7 @@ export const useDownloadStore = defineStore('downloads', () => {
     startFileDownload,
     startArchiveDownload,
     retryBrowserDownload,
+    cancelTask,
     dismissTask,
     clearAll,
     toggleMinimized,

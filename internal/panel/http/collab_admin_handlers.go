@@ -566,9 +566,14 @@ func (s *Server) handlePublicShareUnlock(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Password string `json:"password"`
+		Password       string `json:"password"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	if ok, msg := s.verifyTurnstileIfRequired(r, "share", req.TurnstileToken); !ok {
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
 	if sh.HasPassword && !verifySharePassword(req.Password, sh.PasswordHash) {
 		s.authSvc.RecordPublicFailure("share:" + token + ":" + s.authSvc.ClientIP(r))
 		writeError(w, http.StatusUnauthorized, "分享密碼錯誤，請重新輸入")

@@ -35,7 +35,7 @@ func main() {
 		fmt.Printf("已完成 Panel 回復原廠設定，共清除 %d 個路徑。\n", len(removed))
 		return
 	}
-	if err := app.Run(cfg); err != nil {
+	if err := app.RunWithOverlaySupervisor(cfg, os.Args[1:], app.Run); err != nil {
 		if errors.Is(err, app.ErrRestartRequested) {
 			os.Exit(app.ExitCodeRestart)
 		}

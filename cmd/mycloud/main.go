@@ -70,7 +70,7 @@ func main() {
 		return
 	}
 
-	if err := app.Run(cfg); err != nil {
+	if err := app.RunWithOverlaySupervisor(cfg, os.Args[1:], app.Run); err != nil {
 		if errors.Is(err, app.ErrRestartRequested) {
 			os.Exit(app.ExitCodeRestart)
 		}

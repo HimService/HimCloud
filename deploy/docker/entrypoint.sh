@@ -11,6 +11,7 @@ export DATABASE_PATH="${DATABASE_PATH:-/home/container/data/panel.db}"
 export NODE_DB_PATH="${NODE_DB_PATH:-/home/container/data/node.db}"
 export STORAGE_PATH="${STORAGE_PATH:-/home/container/storage}"
 export UPDATE_ROOT="${UPDATE_ROOT:-/home/container/updates}"
+export MYCLOUD_ENTRYPOINT_SUPERVISED=1
 
 BASE_BIN="/usr/local/bin/mycloud"
 BASE_WEB_DIST="/opt/mycloud/web/dist"

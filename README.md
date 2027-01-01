@@ -241,6 +241,7 @@ go build -o dist/mycloud-linux-arm64 ./cmd/mycloud
 ---
 
 ## 相關文件
+- Cloudflare 免費隧道強化指南（分段續傳與真實 IP 診斷）：[docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md)
 - Pterodactyl 面板部署教學：[docs/pterodactyl.md](docs/pterodactyl.md)
 - 系統架構文件：[docs/architecture.md](docs/architecture.md)
 - Panel 插件系統開發與管理指南：[docs/plugins.md](docs/plugins.md)

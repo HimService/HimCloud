@@ -64,7 +64,7 @@
                 {{ task.fileName }}
               </div>
               <span
-                v-if="task.status === 'packing'"
+                v-if="task.status === 'packing' || task.status === 'downloading'"
                 class="text-xs font-bold text-blue-600 dark:text-blue-400 shrink-0 tabular-nums"
               >
                 {{ task.percent }}%
@@ -94,6 +94,17 @@
                   正在處理：{{ task.currentEntry }}
                 </div>
               </template>
+              <template v-else-if="task.status === 'downloading'">
+                <div>
+                  分段續傳下載中
+                  <span v-if="task.totalBytes > 0">
+                    · {{ formatBytes(task.processedBytes) }} / {{ formatBytes(task.totalBytes) }}
+                  </span>
+                </div>
+                <div v-if="task.retries && task.retries > 0" class="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                  已自動斷線續傳重試 {{ task.retries }} 次
+                </div>
+              </template>
               <template v-else-if="task.status === 'completed'">
                 <span class="text-emerald-600 dark:text-emerald-400 font-medium">
                   {{ task.kind === 'archive' ? 'ZIP 打包完成，已交付瀏覽器下載' : '已開始瀏覽器下載' }}
@@ -111,7 +122,7 @@
             </div>
 
             <!-- 進度條 -->
-            <UsageBar v-if="task.status === 'preparing' || task.status === 'packing'" :pending="task.status==='preparing'" :value="task.percent" label="下載準備進度"/>
+            <UsageBar v-if="task.status === 'preparing' || task.status === 'packing' || task.status === 'downloading'" :pending="task.status==='preparing'" :value="task.percent" label="下載進度"/>
           </div>
 
           <!-- 右側狀態／操作 -->

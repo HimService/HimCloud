@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/mycloud/mycloud/internal/panel/domain"
 	"github.com/mycloud/mycloud/internal/shared/config"
+	"github.com/mycloud/mycloud/internal/shared/netutil"
 	"github.com/mycloud/mycloud/internal/shared/security"
 )
 
@@ -55,7 +55,7 @@ type Service struct {
 	totpLimiter    *loginLimiter
 	publicLimiter  *loginLimiter
 	challenges     *TwoFactorChallengeStore
-	trustedProxies []*net.IPNet
+	ipResolver     *netutil.RealIPResolver
 	initMu         sync.Mutex
 	totpReplayMu   sync.Mutex
 	lastTOTPStep   map[string]int64
@@ -71,35 +71,15 @@ func NewService(store domain.Store, cfg *config.Config) *Service {
 	if windowSec <= 0 {
 		windowSec = 300
 	}
-	var proxies []*net.IPNet
-	for _, raw := range cfg.Security.TrustedProxies {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		if !strings.Contains(raw, "/") {
-			if ip := net.ParseIP(raw); ip != nil {
-				bits := 32
-				if ip.To4() == nil {
-					bits = 128
-				}
-				proxies = append(proxies, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-			}
-			continue
-		}
-		if _, cidr, err := net.ParseCIDR(raw); err == nil && cidr != nil {
-			proxies = append(proxies, cidr)
-		}
-	}
 	return &Service{
-		store:          store,
-		cfg:            cfg,
-		limiter:        newLoginLimiter(maxAttempts, time.Duration(windowSec)*time.Second),
-		totpLimiter:    newLoginLimiter(5, 5*time.Minute),
-		publicLimiter:  newLoginLimiter(10, 5*time.Minute),
-		challenges:     NewTwoFactorChallengeStore(DefaultTwoFactorChallengeTTL, DefaultTwoFactorMaxAttempts),
-		trustedProxies: proxies,
-		lastTOTPStep:   make(map[string]int64),
+		store:         store,
+		cfg:           cfg,
+		limiter:       newLoginLimiter(maxAttempts, time.Duration(windowSec)*time.Second),
+		totpLimiter:   newLoginLimiter(5, 5*time.Minute),
+		publicLimiter: newLoginLimiter(10, 5*time.Minute),
+		challenges:    NewTwoFactorChallengeStore(DefaultTwoFactorChallengeTTL, DefaultTwoFactorMaxAttempts),
+		ipResolver:    netutil.NewRealIPResolver(cfg.Security.TrustedProxies),
+		lastTOTPStep:  make(map[string]int64),
 	}
 }
 
@@ -562,43 +542,24 @@ func (s *Service) RevokeUserSessions(ctx context.Context, userID, keepSessionID 
 	return s.store.RevokeOtherDevices(ctx, userID, keepSessionID)
 }
 
-// ClientIP 僅在請求來源命中 TrustedProxies 時才採信代理標頭，防止偽造 IP 繞過限流與稽核日誌。
+// ClientIP 僅在請求來源命中受信任代理時才採信 CF-Connecting-IP / X-Forwarded-For，防止偽造 IP 繞過限流與稽核日誌。
 func (s *Service) ClientIP(r *http.Request) string {
-	remoteHost := remoteAddrIP(r.RemoteAddr)
-	if s.isTrustedProxy(remoteHost) {
-		if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
-			return cfIP
-		}
-		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			parts := strings.Split(xff, ",")
-			return strings.TrimSpace(parts[0])
-		}
-	}
-	return remoteHost
+	return s.ipResolver.ClientIP(r)
 }
 
-func (s *Service) isTrustedProxy(ipStr string) bool {
-	if len(s.trustedProxies) == 0 {
-		return false
-	}
-	ip := net.ParseIP(strings.TrimSpace(ipStr))
-	if ip == nil {
-		return false
-	}
-	for _, cidr := range s.trustedProxies {
-		if cidr.Contains(ip) {
-			return true
-		}
-	}
-	return false
+// InspectRequestIP 回傳本次請求的詳細真實 IP 與 Cloudflare 標頭診斷資訊。
+func (s *Service) InspectRequestIP(r *http.Request) netutil.RealIPInspection {
+	return s.ipResolver.Inspect(r)
 }
 
-func remoteAddrIP(remoteAddr string) string {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		return strings.TrimSpace(remoteAddr)
-	}
-	return host
+// UpdateTrustedProxyRules 熱套用管理後台設定的 Cloudflare／額外受信任代理規則。
+func (s *Service) UpdateTrustedProxyRules(trustLocalCloudflared, trustCloudflareCIDRs bool, extraEntries []string) error {
+	return s.ipResolver.UpdateDynamicRules(trustLocalCloudflared, trustCloudflareCIDRs, extraEntries)
+}
+
+// TrustedProxyCount 回傳目前生效的受信任代理規則總數。
+func (s *Service) TrustedProxyCount() int {
+	return s.ipResolver.TrustedCount()
 }
 
 // RequireAdmin 限制僅管理員角色可存取。
@@ -621,7 +582,7 @@ func UserFromContext(ctx context.Context) *domain.User {
 
 // ExtractClientIP 安全取得來源 IP（預設僅回傳 RemoteAddr，避免未設定 TrustedProxies 時遭客戶端標頭偽造）。
 func ExtractClientIP(r *http.Request) string {
-	return remoteAddrIP(r.RemoteAddr)
+	return netutil.RemoteAddrIP(r.RemoteAddr)
 }
 
 func isMutatingMethod(method string) bool {

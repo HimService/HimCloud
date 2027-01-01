@@ -46,7 +46,8 @@ jobs:
         run: |
           mkdir -p release-artifacts
           VERSION_CLEAN="${RELEASE_TAG#v}"
-          LDFLAGS="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Version=${VERSION_CLEAN}"
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LDFLAGS="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Version=${VERSION_CLEAN} -X github.com/mycloud/mycloud/internal/shared/version.Commit=${GITHUB_SHA} -X github.com/mycloud/mycloud/internal/shared/version.BuildTime=${BUILD_TIME}"
           build_bundle() {
             local os="$1"
             local arch="$2"

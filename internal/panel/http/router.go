@@ -69,6 +69,7 @@ type Server struct {
 	eventBus       *eventbus.Bus
 	pluginMgr      *plugins.Manager
 	updaterSvc     *updater.Service
+	turnstile      security.TurnstileVerifier
 	localNodeSvc   *nodesvc.Service
 	nodeRouter     chi.Router // 僅 All-in-One 模式不為 nil
 	onFactoryReset func()
@@ -112,6 +113,7 @@ func NewServer(
 		autoSvc:      autoSvc,
 		featMgr:      features.NewManager(store),
 		mailSender:   mailer.NewSMTPSender(),
+		turnstile:    security.NewTurnstileVerifier("", nil),
 		localNodeSvc: localNodeSvc,
 		nodeRouter:   nodeRouter,
 		logger:       logger,
@@ -147,6 +149,7 @@ func NewServer(
 		},
 	})
 	s.syncLocalNodeMediaSettings(context.Background())
+	s.syncCloudflareProxySettings(context.Background())
 	return s
 }
 
@@ -368,6 +371,7 @@ func (s *Server) Router() http.Handler {
 				adm.Put("/branding", s.saveBranding)
 				adm.Get("/features", s.handleAdminGetFeatures)
 				adm.Put("/features", s.handleAdminSaveFeatures)
+				adm.Get("/diagnostics/cloudflare", s.handleAdminCloudflareDiagnostics)
 				adm.Post("/smtp/test", s.handleAdminTestSMTP)
 				adm.Get("/invites", s.handleAdminListInvites)
 				adm.Post("/invites", s.handleAdminCreateInvite)
@@ -561,11 +565,16 @@ func (s *Server) handleSetupInitialize(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Identifier string `json:"identifier"`
-		Password   string `json:"password"`
+		Identifier     string `json:"identifier"`
+		Password       string `json:"password"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "無效的登入請求格式")
+		return
+	}
+	if ok, msg := s.verifyTurnstileIfRequired(r, "login", req.TurnstileToken); !ok {
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
 

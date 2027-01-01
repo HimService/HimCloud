@@ -764,7 +764,11 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 	// 3. 原子移動至 releases/<installKey> 並切換 current 指標（90% -> 100%）
 	s.setProgress(StateApplying, 90, fmt.Sprintf("正在切換系統版本至 %s...", installKey))
 	targetDir := filepath.Join(releasesDir, installKey)
-	_ = os.RemoveAll(targetDir)
+	if rmErr := os.RemoveAll(targetDir); rmErr != nil {
+		// Windows 上若目前執行中的 .exe 位於同目錄，會遭作業系統鎖定；改用不衝突的新修訂目錄避免更新失敗
+		installKey = fmt.Sprintf("%s-r%d", installKey, time.Now().UTC().Unix())
+		targetDir = filepath.Join(releasesDir, installKey)
+	}
 	if err := os.Rename(stagingDir, targetDir); err != nil {
 		s.failApply(fmt.Errorf("部署版本目錄失敗: %w", err))
 		return
@@ -783,33 +787,7 @@ func (s *Service) downloadAsset(assetURL, destPath string, expectedSize int64, t
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
-	if err != nil {
-		return fmt.Errorf("建立下載請求失敗: %w", err)
-	}
-	req.Header.Set("User-Agent", "MyCloud-Updater/"+s.currentVersion)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("下載更新包失敗: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("下載更新包失敗，HTTP 狀態碼：%d", resp.StatusCode)
-	}
-
-	total := resp.ContentLength
-	if total <= 0 {
-		total = expectedSize
-	}
-	if total > MaxArchiveBytes {
-		return fmt.Errorf("更新包大小 (%d bytes) 超過系統安全上限", total)
-	}
-
+	const maxDownloadAttempts = 4
 	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("建立暫存更新檔失敗: %w", err)
@@ -818,38 +796,110 @@ func (s *Service) downloadAsset(assetURL, destPath string, expectedSize int64, t
 
 	buf := make([]byte, 64*1024)
 	var downloaded int64
+	total := expectedSize
 	lastReport := time.Now()
 
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			downloaded += int64(n)
-			if downloaded > MaxArchiveBytes {
-				return errors.New("下載大小超過系統安全上限，已中止")
+	for attempt := 1; attempt <= maxDownloadAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
+		if err != nil {
+			return fmt.Errorf("建立下載請求失敗: %w", err)
+		}
+		req.Header.Set("User-Agent", "MyCloud-Updater/"+s.currentVersion)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if downloaded > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", downloaded))
+		}
+
+		resp, err := s.httpClient.Do(req)
+		if err != nil {
+			if attempt == maxDownloadAttempts {
+				return fmt.Errorf("下載更新包失敗（已重試 %d 次）: %w", maxDownloadAttempts, err)
 			}
-			if _, wErr := out.Write(buf[:n]); wErr != nil {
-				return fmt.Errorf("寫入暫存檔失敗: %w", wErr)
+			s.appendLog("warn", fmt.Sprintf("下載更新包中斷，將於 2 秒後從 %.1f MB 處自動續傳（第 %d/%d 次）", float64(downloaded)/(1024*1024), attempt, maxDownloadAttempts))
+			time.Sleep(time.Duration(attempt) * time.Second)
+			continue
+		}
+
+		if resp.StatusCode == http.StatusOK && downloaded > 0 {
+			// 來源不支援 Range，清空後從頭重下
+			if err := out.Truncate(0); err != nil {
+				_ = resp.Body.Close()
+				return fmt.Errorf("重置暫存檔失敗: %w", err)
 			}
-			if time.Since(lastReport) >= 200*time.Millisecond {
-				lastReport = time.Now()
-				pct := 35
-				if total > 0 {
-					pct = 5 + int((downloaded*65)/total)
-					if pct > 70 {
-						pct = 70
-					}
+			if _, err := out.Seek(0, io.SeekStart); err != nil {
+				_ = resp.Body.Close()
+				return fmt.Errorf("重設暫存檔指標失敗: %w", err)
+			}
+			downloaded = 0
+		}
+
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			statusCode := resp.StatusCode
+			_ = resp.Body.Close()
+			if (statusCode >= 500 || statusCode == http.StatusTooManyRequests) && attempt < maxDownloadAttempts {
+				time.Sleep(time.Duration(attempt) * time.Second)
+				continue
+			}
+			return fmt.Errorf("下載更新包失敗，HTTP 狀態碼：%d", statusCode)
+		}
+
+		if resp.StatusCode == http.StatusOK && resp.ContentLength > 0 {
+			total = resp.ContentLength
+		} else if resp.StatusCode == http.StatusPartialContent && resp.ContentLength > 0 && total <= 0 {
+			total = downloaded + resp.ContentLength
+		}
+		if total > MaxArchiveBytes {
+			_ = resp.Body.Close()
+			return fmt.Errorf("更新包大小 (%d bytes) 超過系統安全上限", total)
+		}
+
+		var streamErr error
+		for {
+			n, readErr := resp.Body.Read(buf)
+			if n > 0 {
+				downloaded += int64(n)
+				if downloaded > MaxArchiveBytes {
+					_ = resp.Body.Close()
+					return errors.New("下載大小超過系統安全上限，已中止")
 				}
-				s.setProgress(StateDownloading, pct, fmt.Sprintf("正在下載更新包（%.1f MB）...", float64(downloaded)/(1024*1024)))
+				if _, wErr := out.Write(buf[:n]); wErr != nil {
+					_ = resp.Body.Close()
+					return fmt.Errorf("寫入暫存檔失敗: %w", wErr)
+				}
+				if time.Since(lastReport) >= 200*time.Millisecond {
+					lastReport = time.Now()
+					pct := 35
+					if total > 0 {
+						pct = 5 + int((downloaded*65)/total)
+						if pct > 70 {
+							pct = 70
+						}
+					}
+					s.setProgress(StateDownloading, pct, fmt.Sprintf("正在下載更新包（%.1f MB）...", float64(downloaded)/(1024*1024)))
+				}
+			}
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if readErr != nil {
+				streamErr = readErr
+				break
 			}
 		}
-		if errors.Is(readErr, io.EOF) {
-			break
+		_ = resp.Body.Close()
+
+		if streamErr == nil {
+			return nil
 		}
-		if readErr != nil {
-			return fmt.Errorf("下載串流中斷: %w", readErr)
+		if attempt == maxDownloadAttempts {
+			return fmt.Errorf("下載串流中斷（已重試 %d 次）: %w", maxDownloadAttempts, streamErr)
 		}
+		s.appendLog("warn", fmt.Sprintf("下載更新包串流中斷，自動從 %.1f MB 處續傳（第 %d/%d 次）", float64(downloaded)/(1024*1024), attempt, maxDownloadAttempts))
+		time.Sleep(time.Duration(attempt) * time.Second)
 	}
-	return nil
+	return errors.New("下載更新包超過最大重試次數")
 }
 
 func (s *Service) activateReleaseDir(tag string) error {

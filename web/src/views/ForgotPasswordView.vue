@@ -13,6 +13,13 @@
           <label class="block text-sm font-medium mb-1">帳號或電子郵件</label>
           <input v-model="identifier" required placeholder="輸入帳號或 Email" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm" />
         </div>
+        <TurnstileWidget
+          v-if="turnstileEnabled && turnstileSiteKey"
+          ref="turnstileRef"
+          v-model="turnstileToken"
+          :site-key="turnstileSiteKey"
+          @error="(m) => (errorMsg = m)"
+        />
         <p v-if="notice" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-sm">{{ notice }}</p>
         <p v-if="errorMsg" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 text-sm">{{ errorMsg }}</p>
         <button type="submit" :disabled="submitting" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-sm">
@@ -25,6 +32,13 @@
           <label class="block text-sm font-medium mb-1">新密碼</label>
           <input v-model="newPassword" type="password" required minlength="8" placeholder="至少 8 個字元" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm" />
         </div>
+        <TurnstileWidget
+          v-if="turnstileEnabled && turnstileSiteKey"
+          ref="turnstileRef"
+          v-model="turnstileToken"
+          :site-key="turnstileSiteKey"
+          @error="(m) => (errorMsg = m)"
+        />
         <p v-if="notice" class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-sm">{{ notice }}</p>
         <p v-if="errorMsg" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 text-sm">{{ errorMsg }}</p>
         <button type="submit" :disabled="submitting" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-sm">
@@ -40,9 +54,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { apiRequest } from '@/api/client'
+import TurnstileWidget from '@/components/TurnstileWidget.vue'
 
 const route = useRoute()
 const token = computed(() => String(route.query.token || '').trim())
@@ -52,6 +67,26 @@ const newPassword = ref('')
 const submitting = ref(false)
 const notice = ref('')
 const errorMsg = ref('')
+const turnstileEnabled = ref(false)
+const turnstileSiteKey = ref('')
+const turnstileToken = ref('')
+const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
+
+onMounted(async () => {
+  try {
+    const res = await apiRequest<{
+      features: {
+        turnstile_enabled?: boolean
+        turnstile_site_key?: string
+        turnstile_protect_forgot?: boolean
+      }
+    }>('/api/v1/public/features')
+    turnstileEnabled.value = Boolean(res.features.turnstile_enabled && res.features.turnstile_protect_forgot)
+    turnstileSiteKey.value = res.features.turnstile_site_key || ''
+  } catch {
+    // 忽略公開開關讀取失敗
+  }
+})
 
 async function requestReset() {
   submitting.value = true
@@ -60,11 +95,15 @@ async function requestReset() {
   try {
     const res = await apiRequest<{ message: string }>('/api/v1/auth/forgot-password', {
       method: 'POST',
-      body: JSON.stringify({ identifier: identifier.value }),
+      body: JSON.stringify({
+        identifier: identifier.value,
+        turnstile_token: turnstileToken.value || undefined,
+      }),
     })
     notice.value = res.message
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '寄送失敗'
+    turnstileRef.value?.reset()
   } finally {
     submitting.value = false
   }

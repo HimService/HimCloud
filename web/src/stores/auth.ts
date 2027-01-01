@@ -76,11 +76,15 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // 第一階段登入：未啟用 2FA 直接登入；已啟用 2FA 則保存短期挑戰憑證並回傳 totpRequired: true
-  async function login(identifier: string, password: string): Promise<{ totpRequired: boolean }> {
+  async function login(identifier: string, password: string, turnstileToken?: string): Promise<{ totpRequired: boolean }> {
     pendingTwoFactor.value = null
     const res = await apiRequest<LoginResponse>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identifier, password }),
+      body: JSON.stringify({
+        identifier,
+        password,
+        turnstile_token: turnstileToken || undefined,
+      }),
     })
 
     if (res.totp_required && res.challenge_token) {

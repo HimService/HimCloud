@@ -20,6 +20,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+COPY pkg/ ./pkg/
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Commit=${APP_COMMIT} -X github.com/mycloud/mycloud/internal/shared/version.BuildTime=${APP_BUILD_TIME}" \
     -o /out/mycloud ./cmd/mycloud

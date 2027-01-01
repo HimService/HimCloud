@@ -501,6 +501,129 @@
         <input v-model="form.metrics.bearer_token" type="password" placeholder="輸入保護 /metrics 的 Bearer Token" class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
       </div>
     </section>
+
+    <!-- 6. Cloudflare 免費隧道真實 IP 防護、Turnstile 與專屬診斷 -->
+    <section class="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="font-semibold text-base">Cloudflare 免費隧道防護與專屬診斷</h2>
+          <p class="text-xs text-slate-500 mt-0.5">管理真實 IP（CF-Connecting-IP）受信任代理、Turnstile 人機驗證，並即時檢測 100 MiB／防快取／隧道合規狀態</p>
+        </div>
+        <button
+          type="button"
+          :disabled="runningCFDiag"
+          class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50"
+          @click="runCloudflareDiagnostics"
+        >
+          {{ runningCFDiag ? '診斷中...' : '執行 CF 隧道診斷' }}
+        </button>
+      </div>
+
+      <!-- 真實 IP 受信任代理設定 -->
+      <div class="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <h3 class="text-sm font-semibold">真實 IP 信任代理（防止限流誤封與 IP 偽造）</h3>
+        <div class="flex flex-wrap gap-6 text-sm">
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.trust_local_cloudflared" type="checkbox" class="size-4 accent-blue-600" />
+            <span>信任本機 cloudflared 迴路（127.0.0.1 / ::1）</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.trust_cloudflare_cidrs" type="checkbox" class="size-4 accent-blue-600" />
+            <span>信任 Cloudflare 官方邊緣 IPv4 / IPv6 網段</span>
+          </label>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-500 mb-1">額外受信任代理 IP / CIDR（逗號或空白分隔，例如 Docker Bridge 網段 172.17.0.0/16）</label>
+          <input
+            v-model="cfExtraProxiesText"
+            type="text"
+            placeholder="例如：172.17.0.0/16, 10.0.0.2"
+            class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono"
+          />
+        </div>
+      </div>
+
+      <!-- Cloudflare Turnstile 人機驗證 -->
+      <div class="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold">Cloudflare Turnstile 人機驗證</h3>
+            <p class="text-xs text-slate-500">免費防機器人驗證，保護公開登入、註冊、忘記密碼與分享密碼輸入頁</p>
+          </div>
+          <label class="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
+            <input v-model="form.cloudflare.turnstile_enabled" type="checkbox" class="size-4 accent-blue-600" />
+            <span>啟用 Turnstile</span>
+          </label>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">Site Key（公開金鑰）</label>
+            <input v-model="form.cloudflare.turnstile_site_key" type="text" placeholder="0x4AAAAAAA..." class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1">
+              Secret Key {{ form.cloudflare.has_turnstile_secret ? '（已儲存，留空不變）' : '（伺服器端機密金鑰）' }}
+            </label>
+            <input v-model="form.cloudflare.turnstile_secret_key" type="password" placeholder="0x4AAAAAAA..." class="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent font-mono" />
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-5 text-sm">
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.turnstile_protect_register" type="checkbox" class="size-4 accent-blue-600" />
+            <span>保護自助註冊</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.turnstile_protect_forgot" type="checkbox" class="size-4 accent-blue-600" />
+            <span>保護忘記密碼</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.turnstile_protect_share" type="checkbox" class="size-4 accent-blue-600" />
+            <span>保護公開分享密碼頁</span>
+          </label>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input v-model="form.cloudflare.turnstile_protect_login" type="checkbox" class="size-4 accent-blue-600" />
+            <span>保護帳密登入（進階）</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 即時診斷報告 -->
+      <div v-if="cfReport" class="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300">
+            <span>來源連線：<strong class="font-mono">{{ cfReport.request.remote_ip }}</strong></span>
+            <span>解析真實 IP：<strong class="font-mono text-blue-600 dark:text-blue-400">{{ cfReport.request.resolved_ip }}</strong>（{{ cfReport.request.source_header }}）</span>
+            <span v-if="cfReport.request.cf_ray">CF-Ray：<strong class="font-mono">{{ cfReport.request.cf_ray }}</strong></span>
+          </div>
+          <span
+            class="px-2.5 py-0.5 rounded-full font-semibold"
+            :class="cfReport.summary === 'healthy' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : cfReport.summary === 'action_required' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'"
+          >
+            {{ cfReport.summary === 'healthy' ? '狀態良好' : cfReport.summary === 'action_required' ? '需立即修正' : '建議調整' }}
+          </span>
+        </div>
+
+        <div class="space-y-2">
+          <div
+            v-for="chk in cfReport.checks"
+            :key="chk.id"
+            class="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 space-y-1"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-medium">{{ chk.title }}</span>
+              <span
+                class="text-xs px-2 py-0.5 rounded-full font-semibold shrink-0"
+                :class="chk.status === 'pass' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : chk.status === 'fail' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'"
+              >
+                {{ chk.status === 'pass' ? '通過' : chk.status === 'fail' ? '異常' : '注意' }}
+              </span>
+            </div>
+            <p class="text-xs text-slate-600 dark:text-slate-300">{{ chk.detail }}</p>
+            <p v-if="chk.recommendation" class="text-xs text-blue-600 dark:text-blue-400">建議：{{ chk.recommendation }}</p>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -632,6 +755,40 @@ interface FeatureSettings {
     external_s3_secret_key?: string
     has_external_s3_secret?: boolean
   }
+  cloudflare: {
+    trust_local_cloudflared: boolean
+    trust_cloudflare_cidrs: boolean
+    extra_trusted_proxies: string[]
+    turnstile_enabled: boolean
+    turnstile_site_key: string
+    turnstile_secret_key?: string
+    has_turnstile_secret?: boolean
+    turnstile_protect_login: boolean
+    turnstile_protect_register: boolean
+    turnstile_protect_forgot: boolean
+    turnstile_protect_share: boolean
+  }
+}
+
+interface CloudflareDiagnosticReport {
+  checked_at: string
+  summary: 'healthy' | 'warning' | 'action_required'
+  request: {
+    remote_ip: string
+    resolved_ip: string
+    source_header: string
+    via_cloudflare: boolean
+    cf_ray?: string
+    cf_country?: string
+    trusted_proxy_hit: boolean
+  }
+  checks: Array<{
+    id: string
+    title: string
+    status: 'pass' | 'warn' | 'fail'
+    detail: string
+    recommendation?: string
+  }>
 }
 
 interface InviteItem {
@@ -666,12 +823,16 @@ const form = ref<FeatureSettings>({
   media: { webp_enabled: true, ffmpeg_enabled: false, ffmpeg_path: 'ffmpeg', hls_transcode_enabled: false },
   integrations: { wopi_enabled: false, wopi_server_url: '', clamav_enabled: false, clamav_addr: '127.0.0.1:3310', clamav_quarantine_on_detect: true, aria2_enabled: false, aria2_rpc_url: '', aria2_secret: '' },
   storage: { at_rest_encryption_enabled: false, replication_enabled: false, replication_factor: 2, external_s3_enabled: false, external_s3_endpoint: '', external_s3_bucket: '', external_s3_region: 'auto', external_s3_access_key: '', external_s3_secret_key: '' },
+  cloudflare: { trust_local_cloudflared: false, trust_cloudflare_cidrs: false, extra_trusted_proxies: [], turnstile_enabled: false, turnstile_site_key: '', turnstile_secret_key: '', turnstile_protect_login: false, turnstile_protect_register: true, turnstile_protect_forgot: true, turnstile_protect_share: false },
 })
 
 const regAllowedDomainsText = ref('')
 const regBlockedDomainsText = ref('')
 const rdlAllowedDomainsText = ref('')
 const rdlBlockedDomainsText = ref('')
+const cfExtraProxiesText = ref('')
+const cfReport = ref<CloudflareDiagnosticReport | null>(null)
+const runningCFDiag = ref(false)
 
 const plans = ref<PlanItem[]>([])
 const invites = ref<InviteItem[]>([])
@@ -692,11 +853,16 @@ async function load() {
     apiRequest<{ plans: PlanItem[] }>('/api/v1/admin/plans'),
     apiRequest<{ invites: InviteItem[] }>('/api/v1/admin/invites'),
   ])
-  form.value = featRes.features
+  form.value = {
+    ...form.value,
+    ...featRes.features,
+    cloudflare: featRes.features.cloudflare || form.value.cloudflare,
+  }
   regAllowedDomainsText.value = (featRes.features.registration.allowed_email_domains || []).join(', ')
   regBlockedDomainsText.value = (featRes.features.registration.blocked_email_domains || []).join(', ')
   rdlAllowedDomainsText.value = (featRes.features.remote_download.allowed_domains || []).join(', ')
   rdlBlockedDomainsText.value = (featRes.features.remote_download.blocked_domains || []).join(', ')
+  cfExtraProxiesText.value = (form.value.cloudflare.extra_trusted_proxies || []).join(', ')
   plans.value = planRes.plans || []
   invites.value = invRes.invites || []
 }
@@ -710,6 +876,7 @@ async function saveAll() {
     form.value.registration.blocked_email_domains = parseCSV(regBlockedDomainsText.value)
     form.value.remote_download.allowed_domains = parseCSV(rdlAllowedDomainsText.value)
     form.value.remote_download.blocked_domains = parseCSV(rdlBlockedDomainsText.value)
+    form.value.cloudflare.extra_trusted_proxies = parseCSV(cfExtraProxiesText.value)
     const res = await apiRequest<{ features: FeatureSettings; message: string }>('/api/v1/admin/features', {
       method: 'PUT',
       body: JSON.stringify({ features: form.value }),
@@ -801,6 +968,19 @@ async function copyText(v: string) {
     return
   }
   notice.value = `已複製邀請碼：${v}`
+}
+
+async function runCloudflareDiagnostics() {
+  runningCFDiag.value = true
+  errorMsg.value = ''
+  try {
+    const res = await apiRequest<{ report: CloudflareDiagnosticReport }>('/api/v1/admin/diagnostics/cloudflare')
+    cfReport.value = res.report
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : '執行 Cloudflare 隧道診斷失敗'
+  } finally {
+    runningCFDiag.value = false
+  }
 }
 
 onMounted(() => {

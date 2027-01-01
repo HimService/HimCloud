@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/mycloud/mycloud/pkg/downloader"
 )
 
 // ConflictPolicy 定義同名檔案在雙邊同時異動或首次同步內容不一致時的處理策略。
@@ -659,77 +661,50 @@ func (c *Client) waitUploadCompleted(ctx context.Context, uploadID string) (stri
 
 func (c *Client) downloadFileAtomic(ctx context.Context, rf remoteFile, dstPath string) error {
 	fileID := rf.ID
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodPost,
-		fmt.Sprintf("%s/api/v1/files/%s/download-ticket", c.baseURL, url.PathEscape(fileID)),
-		bytes.NewReader([]byte(`{"purpose":"download"}`)),
-	)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
-	req.Header.Set("Content-Type", "application/json")
+	provider := func(reqCtx context.Context) (downloader.Ticket, error) {
+		req, err := http.NewRequestWithContext(
+			reqCtx,
+			http.MethodPost,
+			fmt.Sprintf("%s/api/v1/files/%s/download-ticket", c.baseURL, url.PathEscape(fileID)),
+			bytes.NewReader([]byte(`{"purpose":"download"}`)),
+		)
+		if err != nil {
+			return downloader.Ticket{}, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+		req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("取得下載票券失敗: HTTP %d", resp.StatusCode)
-	}
-	var ticket struct {
-		URL string `json:"url"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&ticket); err != nil {
-		return err
-	}
-
-	dlURL, err := c.resolveSafeEndpoint(ticket.URL)
-	if err != nil {
-		return fmt.Errorf("不安全的下載票券位址: %w", err)
-	}
-	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
-	if err != nil {
-		return err
-	}
-	dlResp, err := c.httpClient.Do(dlReq)
-	if err != nil {
-		return err
-	}
-	defer dlResp.Body.Close()
-	if dlResp.StatusCode != http.StatusOK && dlResp.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("下載檔案失敗: HTTP %d", dlResp.StatusCode)
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return downloader.Ticket{}, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return downloader.Ticket{}, fmt.Errorf("取得下載票券失敗: HTTP %d", resp.StatusCode)
+		}
+		var ticket struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&ticket); err != nil {
+			return downloader.Ticket{}, err
+		}
+		dlURL, err := c.resolveSafeEndpoint(ticket.URL)
+		if err != nil {
+			return downloader.Ticket{}, fmt.Errorf("不安全的下載票券位址: %w", err)
+		}
+		return downloader.Ticket{
+			URL:       dlURL,
+			TotalSize: rf.SizeBytes,
+			SHA256:    rf.SHA256,
+		}, nil
 	}
 
-	out, err := os.CreateTemp(filepath.Dir(dstPath), ".*.mycloud-dl.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := out.Name()
-	hash := sha256.New()
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(io.MultiWriter(out, hash), dlResp.Body); err != nil {
-		out.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if rf.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), rf.SHA256) {
-		os.Remove(tmpPath)
-		return errors.New("下載內容校驗不符")
-	} // Windows 下若目標檔案已存在，os.Rename 會覆蓋（Go 1.5+ MoveFileEx MOVEFILE_REPLACE_EXISTING）
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	_, err := downloader.Download(ctx, dstPath, provider, downloader.Options{
+		HTTPClient:     c.httpClient,
+		ExpectedSize:   rf.SizeBytes,
+		ExpectedSHA256: rf.SHA256,
+	})
+	return err
 }
 
 func (c *Client) statePath() string {
@@ -774,7 +749,10 @@ func (c *Client) saveState(st *syncState) error {
 }
 
 func shouldIgnoreName(name string) bool {
-	return name == "" || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".mycloud-dl.tmp")
+	return name == "" ||
+		strings.HasPrefix(name, ".") ||
+		strings.HasSuffix(name, ".mycloud-dl.tmp") ||
+		strings.HasSuffix(name, downloader.PartFileSuffix)
 }
 
 func joinRelPath(relDir, name string) string {

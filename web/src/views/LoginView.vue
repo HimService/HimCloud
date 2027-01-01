@@ -45,6 +45,13 @@
             </button>
           </div>
         </div>
+        <TurnstileWidget
+          v-if="publicFeatures.turnstile_enabled && publicFeatures.turnstile_protect_login && publicFeatures.turnstile_site_key"
+          ref="turnstileRef"
+          v-model="turnstileToken"
+          :site-key="publicFeatures.turnstile_site_key"
+          @error="(m) => (errorMsg = m)"
+        />
         <p v-if="errorMsg" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">{{ errorMsg }}</p>
         <button type="submit" :disabled="submitting" class="mt-1 flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 font-semibold text-white shadow-md shadow-blue-600/20 transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-500 disabled:cursor-wait disabled:opacity-70">
           {{ submitting ? '驗證中…' : '登入' }}
@@ -86,6 +93,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { Cloud, UserRound, LockKeyhole, Eye, EyeOff, ArrowRight, LoaderCircle } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { apiRequest } from '@/api/client'
+import TurnstileWidget from '@/components/TurnstileWidget.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -95,12 +103,34 @@ const visible = ref(false)
 const password = ref('')
 const submitting = ref(false)
 const errorMsg = ref('')
-const publicFeatures = ref({ registration_enabled: false, password_reset_enabled: false })
+const turnstileToken = ref('')
+const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
+const publicFeatures = ref({
+  registration_enabled: false,
+  password_reset_enabled: false,
+  turnstile_enabled: false,
+  turnstile_site_key: '',
+  turnstile_protect_login: false,
+})
 
 onMounted(async () => {
   try {
-    const res = await apiRequest<{ features: { registration_enabled: boolean; password_reset_enabled: boolean } }>('/api/v1/public/features')
-    publicFeatures.value = res.features
+    const res = await apiRequest<{
+      features: {
+        registration_enabled: boolean
+        password_reset_enabled: boolean
+        turnstile_enabled?: boolean
+        turnstile_site_key?: string
+        turnstile_protect_login?: boolean
+      }
+    }>('/api/v1/public/features')
+    publicFeatures.value = {
+      registration_enabled: Boolean(res.features.registration_enabled),
+      password_reset_enabled: Boolean(res.features.password_reset_enabled),
+      turnstile_enabled: Boolean(res.features.turnstile_enabled),
+      turnstile_site_key: res.features.turnstile_site_key || '',
+      turnstile_protect_login: Boolean(res.features.turnstile_protect_login),
+    }
   } catch {
     // 忽略公開開關查詢失敗
   }
@@ -110,7 +140,7 @@ async function submit() {
   submitting.value = true
   errorMsg.value = ''
   try {
-    const result = await auth.login(identifier.value, password.value)
+    const result = await auth.login(identifier.value, password.value, turnstileToken.value || undefined)
     if (result.totpRequired) {
       await router.push({ name: 'login-2fa' })
       return
@@ -118,6 +148,7 @@ async function submit() {
     await router.push({ name: 'home' })
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '登入失敗'
+    turnstileRef.value?.reset()
   } finally {
     submitting.value = false
   }

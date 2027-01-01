@@ -28,6 +28,13 @@
           />
         </div>
         <p v-if="errorMsg" class="text-sm text-rose-600">{{ errorMsg }}</p>
+        <TurnstileWidget
+          v-if="turnstileEnabled && turnstileSiteKey"
+          ref="turnstileRef"
+          v-model="turnstileToken"
+          :site-key="turnstileSiteKey"
+          @error="(m) => (errorMsg = m)"
+        />
         <button
           type="submit"
           :disabled="unlocking"
@@ -112,6 +119,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Cloud, Lock } from 'lucide-vue-next'
 import { apiRequest, formatBytes, isSafeHttpUrl } from '@/api/client'
+import TurnstileWidget from '@/components/TurnstileWidget.vue'
 
 interface PublicShare {
   file_name: string
@@ -128,6 +136,10 @@ const unlocking = ref(false)
 const share = ref<PublicShare | null>(null)
 const password = ref('')
 const errorMsg = ref('')
+const turnstileEnabled = ref(false)
+const turnstileSiteKey = ref('')
+const turnstileToken = ref('')
+const turnstileRef = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 
 const previewKind = ref<'' | 'image' | 'video' | 'audio' | 'pdf' | 'zip' | 'text' | 'other'>('')
 const previewUrl = ref('')
@@ -135,6 +147,19 @@ const textContent = ref('')
 const zipEntries = ref<{ name: string; is_dir: boolean; uncompressed_size: number }[]>([])
 
 onMounted(async () => {
+  try {
+    const featRes = await apiRequest<{
+      features: {
+        turnstile_enabled?: boolean
+        turnstile_site_key?: string
+        turnstile_protect_share?: boolean
+      }
+    }>('/api/v1/public/features')
+    turnstileEnabled.value = Boolean(featRes.features.turnstile_enabled && featRes.features.turnstile_protect_share)
+    turnstileSiteKey.value = featRes.features.turnstile_site_key || ''
+  } catch {
+    // 忽略公開功能開關讀取失敗
+  }
   try {
     const shareToken = encodeURIComponent(String(route.params.token || ''))
     const res = await apiRequest<{ locked: boolean; share: PublicShare }>(
@@ -158,13 +183,17 @@ async function unlockShare() {
       `/api/v1/public/shares/${shareToken}/unlock`,
       {
         method: 'POST',
-        body: JSON.stringify({ password: password.value }),
+        body: JSON.stringify({
+          password: password.value,
+          turnstile_token: turnstileToken.value || undefined,
+        }),
       },
     )
     locked.value = false
     share.value = res.share
   } catch (err) {
     errorMsg.value = err instanceof Error ? err.message : '密碼錯誤'
+    turnstileRef.value?.reset()
   } finally {
     unlocking.value = false
   }

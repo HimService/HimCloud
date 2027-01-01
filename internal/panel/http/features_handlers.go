@@ -54,6 +54,7 @@ func (s *Server) handleAdminSaveFeatures(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.syncLocalNodeMediaSettings(r.Context())
+	s.syncCloudflareProxySettings(r.Context())
 	_ = s.store.CreateAuditLog(r.Context(), &domain.AuditLog{
 		ID:         uuid.NewString(),
 		UserID:     admin.ID,
@@ -196,13 +197,18 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Username   string `json:"username"`
-		Email      string `json:"email"`
-		Password   string `json:"password"`
-		InviteCode string `json:"invite_code"`
+		Username       string `json:"username"`
+		Email          string `json:"email"`
+		Password       string `json:"password"`
+		InviteCode     string `json:"invite_code"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "無效的註冊資料格式")
+		return
+	}
+	if ok, msg := s.verifyTurnstileIfRequired(r, "register", req.TurnstileToken); !ok {
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
 
@@ -358,10 +364,15 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Identifier string `json:"identifier"`
+		Identifier     string `json:"identifier"`
+		TurnstileToken string `json:"turnstile_token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.Identifier) == "" {
 		writeError(w, http.StatusBadRequest, "請輸入註冊帳號或電子郵件")
+		return
+	}
+	if ok, msg := s.verifyTurnstileIfRequired(r, "forgot", req.TurnstileToken); !ok {
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
 

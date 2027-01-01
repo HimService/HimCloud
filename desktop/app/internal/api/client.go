@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mycloud/mycloud/pkg/downloader"
 )
 
 // ServerStatus 代表 MyCloud 伺服器公開狀態。
@@ -712,95 +714,41 @@ func (c *Client) UploadFile(
 	return nil, errors.New("等待伺服器完成檔案校驗逾時")
 }
 
-// DownloadFile 簽發下載 Signed URL 並以 HTTP Range 支援斷點續傳下載至本機路徑。
+// DownloadFile 簽發下載 Signed URL 並透過自動 HTTP Range 分段續傳與票券續簽機制下載至本機路徑（對抗 Cloudflare 斷線）。
 func (c *Client) DownloadFile(ctx context.Context, fileID, destPath string, onProgress ProgressFunc) error {
-	var ticket struct {
-		URL  string   `json:"url"`
-		File FileItem `json:"file"`
-	}
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/files/"+url.PathEscape(fileID)+"/download-ticket", map[string]string{
-		"purpose": "download",
-	}, &ticket); err != nil {
-		return err
-	}
-	dlURL := ticket.URL
-	if strings.HasPrefix(dlURL, "/") {
-		dlURL = c.baseURL + dlURL
-	}
-
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o750); err != nil {
-		return err
-	}
-	partPath := destPath + ".mycloudpart"
-	var existingSize int64
-	if st, err := os.Stat(partPath); err == nil {
-		existingSize = st.Size()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
-	if err != nil {
-		return err
-	}
-	if existingSize > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", existingSize))
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	var outFile *os.File
-	var doneBytes int64
-	switch resp.StatusCode {
-	case http.StatusPartialContent:
-		outFile, err = os.OpenFile(partPath, os.O_APPEND|os.O_WRONLY, 0o640)
-		doneBytes = existingSize
-	case http.StatusOK:
-		outFile, err = os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
-		doneBytes = 0
-	default:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("下載檔案失敗 (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	if err != nil {
-		return err
-	}
-
-	totalBytes := ticket.File.SizeBytes
-	if totalBytes <= 0 && resp.ContentLength > 0 {
-		totalBytes = doneBytes + resp.ContentLength
-	}
-
-	buf := make([]byte, 128*1024)
-	for {
-		if err := ctx.Err(); err != nil {
-			outFile.Close()
-			return err
+	provider := func(reqCtx context.Context) (downloader.Ticket, error) {
+		var ticket struct {
+			URL  string   `json:"url"`
+			File FileItem `json:"file"`
 		}
-		n, rErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, wErr := outFile.Write(buf[:n]); wErr != nil {
-				outFile.Close()
-				return wErr
-			}
-			doneBytes += int64(n)
-			if onProgress != nil {
-				onProgress(doneBytes, totalBytes)
-			}
+		if err := c.doJSON(reqCtx, http.MethodPost, "/api/v1/files/"+url.PathEscape(fileID)+"/download-ticket", map[string]string{
+			"purpose": "download",
+		}, &ticket); err != nil {
+			return downloader.Ticket{}, err
 		}
-		if rErr == io.EOF {
-			break
+		dlURL := ticket.URL
+		if strings.HasPrefix(dlURL, "/") {
+			dlURL = c.baseURL + dlURL
 		}
-		if rErr != nil {
-			outFile.Close()
-			return rErr
+		return downloader.Ticket{
+			URL:       dlURL,
+			TotalSize: ticket.File.SizeBytes,
+			SHA256:    ticket.File.SHA256,
+		}, nil
+	}
+
+	var progressCb downloader.ProgressFunc
+	if onProgress != nil {
+		progressCb = func(downloaded, total int64, _ int) {
+			onProgress(downloaded, total)
 		}
 	}
-	if err := outFile.Close(); err != nil {
-		return err
-	}
-	return os.Rename(partPath, destPath)
+
+	_, err := downloader.Download(ctx, destPath, provider, downloader.Options{
+		HTTPClient: c.httpClient,
+		OnProgress: progressCb,
+	})
+	return err
 }
 
 func (c *Client) doJSON(ctx context.Context, method, endpoint string, body any, out any) error {
