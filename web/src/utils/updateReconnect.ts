@@ -44,3 +44,26 @@ export function formatReconnectStatusText(
   }
   return fallbackStageMessage
 }
+
+/**
+ * 判斷是否應顯示「即時更新進度與步驟日誌」面板。
+ * - 刷新或初次進入頁面（hasLocalAction = false）時：僅在服務正處於執行中、重啟中或重連階段才顯示，
+ *   避免後端殘留的歷史日誌在刷新頁面後仍佔據畫面。
+ * - 使用者於當前頁面主動觸發檢查／實裝／回滾／Webhook（hasLocalAction = true）後：顯示該次操作進度與日誌。
+ */
+export function shouldShowUpdateProgressPanel(params: {
+  state: string
+  isBusy: boolean
+  reconnectPhase: ReconnectPhase
+  hasLocalAction: boolean
+  logsCount: number
+}): boolean {
+  if (params.isBusy || params.state === 'restarting' || params.reconnectPhase !== 'idle') {
+    return true
+  }
+  if (!params.hasLocalAction) {
+    return false
+  }
+  return params.state === 'error' || params.state === 'webhook_triggered' || params.logsCount > 0
+}
+

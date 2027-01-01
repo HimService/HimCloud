@@ -104,7 +104,7 @@
 
     <!-- 即時更新進度與步驟日誌 -->
     <div
-      v-if="status && (isBusy || status.state === 'restarting' || status.state === 'error' || status.state === 'webhook_triggered' || reconnectPhase !== 'idle' || status.logs.length > 0)"
+      v-if="showProgressPanel && status"
       class="p-5 rounded-2xl bg-white dark:bg-slate-900 border shadow-sm space-y-3"
       :class="
         status.state === 'error'
@@ -468,6 +468,7 @@ import {
   buildHealthCheckUrl,
   formatReconnectStatusText,
   isHealthPayloadReady,
+  shouldShowUpdateProgressPanel,
   type ReconnectPhase,
 } from '@/utils/updateReconnect'
 
@@ -544,6 +545,7 @@ const saving = ref(false)
 const triggeringWebhook = ref(false)
 const reconnectPhase = ref<ReconnectPhase>('idle')
 const reconnectAttempts = ref(0)
+const hasLocalAction = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
 const clearGitHubToken = ref(false)
@@ -578,6 +580,17 @@ const progressHeadingText = computed(() =>
     status.value?.stage_message || '',
   ),
 )
+
+const showProgressPanel = computed(() => {
+  if (!status.value) return false
+  return shouldShowUpdateProgressPanel({
+    state: status.value.state,
+    isBusy: isBusy.value,
+    reconnectPhase: reconnectPhase.value,
+    hasLocalAction: hasLocalAction.value,
+    logsCount: status.value.logs.length,
+  })
+})
 
 const deploymentModeLabel = computed(() => {
   const mode = status.value?.environment.deployment_mode
@@ -724,6 +737,7 @@ function startReconnectWatch() {
 async function checkUpdates() {
   errorMessage.value = ''
   successMessage.value = ''
+  hasLocalAction.value = true
   checking.value = true
   try {
     const res = await apiRequest<UpdateStatus>('/api/v1/admin/updates/check', { method: 'POST' })
@@ -782,6 +796,7 @@ async function applyRelease(tagName: string) {
 
   errorMessage.value = ''
   successMessage.value = ''
+  hasLocalAction.value = true
   try {
     const res = await apiRequest<{ message: string; status: UpdateStatus }>('/api/v1/admin/updates/apply', {
       method: 'POST',
@@ -807,6 +822,7 @@ async function rollback(tagName: string, restoreBaseImage: boolean) {
 
   errorMessage.value = ''
   successMessage.value = ''
+  hasLocalAction.value = true
   try {
     const res = await apiRequest<{ message: string; status: UpdateStatus }>('/api/v1/admin/updates/rollback', {
       method: 'POST',
@@ -834,6 +850,7 @@ async function triggerWebhook() {
 
   errorMessage.value = ''
   successMessage.value = ''
+  hasLocalAction.value = true
   triggeringWebhook.value = true
   try {
     const res = await apiRequest<{ message: string; status: UpdateStatus }>('/api/v1/admin/updates/webhook', {

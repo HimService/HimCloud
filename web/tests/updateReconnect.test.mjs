@@ -25,6 +25,7 @@ const {
   buildHealthCheckUrl,
   isHealthPayloadReady,
   formatReconnectStatusText,
+  shouldShowUpdateProgressPanel,
 } = await import(pathToFileURL(tempOut).href)
 
 test.after(() => {
@@ -58,4 +59,52 @@ test('formatReconnectStatusText 應依重連階段回傳明確提示文案', () 
     '服務正在重啟，等待自動重新連線（第 3 次探測）...',
   )
   assert.ok(formatReconnectStatusText('reconnected', 2, '重啟中').includes('已重新連線'))
+})
+
+test('shouldShowUpdateProgressPanel 應於刷新頁面後隱藏舊 log，但在進行中或本次操作時顯示', () => {
+  // 刷新頁面後處於 idle 且有殘留歷史 log：應隱藏
+  assert.equal(
+    shouldShowUpdateProgressPanel({
+      state: 'idle',
+      isBusy: false,
+      reconnectPhase: 'idle',
+      hasLocalAction: false,
+      logsCount: 3,
+    }),
+    false,
+  )
+
+  // 刷新頁面後若仍處於下載/套用/重啟中：應持續顯示
+  assert.equal(
+    shouldShowUpdateProgressPanel({
+      state: 'downloading',
+      isBusy: true,
+      reconnectPhase: 'idle',
+      hasLocalAction: false,
+      logsCount: 1,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldShowUpdateProgressPanel({
+      state: 'restarting',
+      isBusy: false,
+      reconnectPhase: 'waiting',
+      hasLocalAction: false,
+      logsCount: 2,
+    }),
+    true,
+  )
+
+  // 本次頁面主動觸發檢查完成後：應顯示本次日誌
+  assert.equal(
+    shouldShowUpdateProgressPanel({
+      state: 'idle',
+      isBusy: false,
+      reconnectPhase: 'idle',
+      hasLocalAction: true,
+      logsCount: 1,
+    }),
+    true,
+  )
 })
