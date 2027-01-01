@@ -13,12 +13,16 @@ RUN pnpm run build
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS go-builder
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
+ARG APP_COMMIT=dev
+ARG APP_BUILD_TIME=""
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/mycloud ./cmd/mycloud
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -ldflags="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Commit=${APP_COMMIT} -X github.com/mycloud/mycloud/internal/shared/version.BuildTime=${APP_BUILD_TIME}" \
+    -o /out/mycloud ./cmd/mycloud
 
 # 階段 2.5：固定版本的官方 cloudflared 映像（避免未驗證雜湊的 latest 下載）
 FROM cloudflare/cloudflared:2025.2.1 AS cloudflared-bin

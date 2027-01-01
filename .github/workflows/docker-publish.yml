@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -43,6 +43,10 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
 
+      - name: Capture build timestamp
+        id: ts
+        run: echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6
         with:
@@ -52,5 +56,114 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_COMMIT=${{ github.sha }}
+            APP_BUILD_TIME=${{ steps.ts.outputs.utc }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # 每次推送至 main 自動打包跨平台熱更新包並更新 rolling `latest` Release
+  # 開發者無須手動建立 Tag 或上傳 Release，後台管理員即可一鍵檢查並實裝最新進度
+  rolling-bundle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Enable Corepack and pnpm
+        run: corepack enable && corepack prepare pnpm@9.15.9 --activate
+
+      - name: Build Web SPA (web/dist)
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build rolling update bundles and manifest
+        id: bundle
+        run: |
+          mkdir -p rolling-artifacts
+          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          COMMIT_SHA="${GITHUB_SHA}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          LDFLAGS="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Commit=${COMMIT_SHA} -X github.com/mycloud/mycloud/internal/shared/version.BuildTime=${BUILD_TIME}"
+
+          build_bundle() {
+            local os="$1"
+            local arch="$2"
+            local ext="$3"
+            local pkg_dir="rolling-artifacts/mycloud-${os}-${arch}"
+            mkdir -p "${pkg_dir}/web"
+
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${LDFLAGS}" -o "${pkg_dir}/mycloud${ext}" ./cmd/mycloud
+            cp -r web/dist "${pkg_dir}/web/dist"
+
+            if [ "${os}" = "windows" ]; then
+              (cd rolling-artifacts && zip -rq "mycloud-${os}-${arch}.zip" "mycloud-${os}-${arch}")
+            else
+              tar -C rolling-artifacts -czf "rolling-artifacts/mycloud-${os}-${arch}.tar.gz" "mycloud-${os}-${arch}"
+            fi
+          }
+
+          build_bundle linux amd64 ""
+          build_bundle linux arm64 ""
+          build_bundle windows amd64 .exe
+
+          # 產生 manifest.json 供後台更新中心精確比對主線 Commit SHA 與更新說明
+          python3 - <<'PY' > rolling-artifacts/manifest.json
+          import json, os, subprocess
+          sha = os.environ["GITHUB_SHA"]
+          msg = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          built_at = subprocess.check_output(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], text=True).strip()
+          print(json.dumps({
+            "channel": "main",
+            "commit": sha,
+            "short_sha": sha[:7],
+            "commit_message": msg,
+            "built_at": built_at,
+          }, ensure_ascii=False, indent=2))
+          PY
+
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "built_at=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<EOF"
+            echo "自動建置自 \`main\` 分支（\`${SHORT_SHA}\`）"
+            echo ""
+            echo "- Commit: \`${COMMIT_SHA}\`"
+            echo "- 說明: ${COMMIT_MSG}"
+            echo "- 建置時間 (UTC): ${BUILD_TIME}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update rolling latest tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin refs/tags/latest
+
+      - name: Publish rolling update release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "主線自動建置 (main @ ${{ steps.bundle.outputs.short_sha }})"
+          body: ${{ steps.bundle.outputs.notes }}
+          prerelease: true
+          make_latest: "false"
+          files: |
+            rolling-artifacts/manifest.json
+            rolling-artifacts/*.tar.gz
+            rolling-artifacts/*.zip

@@ -36,10 +36,12 @@ type Service struct {
 	logger         *slog.Logger
 	updateRoot     string
 	apiBaseURL     string
-	targetOS       string
-	targetArch     string
-	currentVersion string
-	httpClient     *http.Client
+	targetOS         string
+	targetArch       string
+	currentVersion   string
+	currentCommit    string
+	currentBuildTime string
+	httpClient       *http.Client
 
 	mu           sync.RWMutex
 	onRestart    func()
@@ -65,10 +67,12 @@ func NewService(store domain.Store, cfg *config.Config, logger *slog.Logger) *Se
 		logger:         logger,
 		updateRoot:     resolveUpdateRoot(cfg),
 		apiBaseURL:     "https://api.github.com",
-		targetOS:       runtime.GOOS,
-		targetArch:     runtime.GOARCH,
-		currentVersion: version.Version,
-		httpClient:     newGitHubHTTPClient(),
+		targetOS:         runtime.GOOS,
+		targetArch:       runtime.GOARCH,
+		currentVersion:   version.Version,
+		currentCommit:    version.Commit,
+		currentBuildTime: version.BuildTime,
+		httpClient:       newGitHubHTTPClient(),
 		state:          StateIdle,
 		stageMessage:   "尚未執行更新作業",
 		logs:           make([]LogEntry, 0, MaxLogEntries),
@@ -130,6 +134,9 @@ func (s *Service) GetSettings(ctx context.Context) Settings {
 	if strings.TrimSpace(settings.Repo) == "" {
 		settings.Repo = DefaultRepo
 	}
+	if settings.Channel != "main" && settings.Channel != "release" {
+		settings.Channel = DefaultChannel
+	}
 	if settings.WebhookMethod != "GET" && settings.WebhookMethod != "POST" {
 		settings.WebhookMethod = "POST"
 	}
@@ -146,6 +153,14 @@ func (s *Service) SaveSettings(ctx context.Context, input Settings, clearGitHubT
 	}
 	if !repoPattern.MatchString(repo) {
 		return Settings{}, errors.New("GitHub Repository 格式須為 owner/repo（例如 HimService/HimCloud）")
+	}
+
+	channel := strings.ToLower(strings.TrimSpace(input.Channel))
+	if channel == "" {
+		channel = DefaultChannel
+	}
+	if channel != "main" && channel != "release" {
+		return Settings{}, errors.New("更新通道僅支援 main（自動主線建置）或 release（正式版本）")
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(input.WebhookMethod))
@@ -166,6 +181,7 @@ func (s *Service) SaveSettings(ctx context.Context, input Settings, clearGitHubT
 
 	saved := Settings{
 		Repo:                repo,
+		Channel:             channel,
 		AllowPrerelease:     input.AllowPrerelease,
 		GitHubToken:         prev.GitHubToken,
 		WebhookURL:          webhookURL,
@@ -216,6 +232,8 @@ func (s *Service) Status(ctx context.Context) StatusSnapshot {
 	copy(logsCopy, s.logs)
 	snap := StatusSnapshot{
 		CurrentVersion:    s.currentVersion,
+		CurrentCommit:     shortCommit(s.currentCommit),
+		CurrentBuildTime:  s.currentBuildTime,
 		State:             s.state,
 		ProgressPercent:   s.progress,
 		StageMessage:      s.stageMessage,
@@ -231,7 +249,11 @@ func (s *Service) Status(ctx context.Context) StatusSnapshot {
 
 	var latest *ReleaseInfo
 	for i := range releasesCopy {
-		_, ok := installedSet[releasesCopy[i].TagName]
+		key := releasesCopy[i].InstallKey
+		if key == "" {
+			key = releasesCopy[i].TagName
+		}
+		_, ok := installedSet[key]
 		releasesCopy[i].IsInstalled = ok
 		if latest == nil {
 			cp := releasesCopy[i]
@@ -350,6 +372,14 @@ func (s *Service) setProgress(state RunState, progress int, msg string) {
 	s.stageMessage = msg
 }
 
+func shortCommit(sha string) string {
+	s := strings.TrimSpace(sha)
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
+}
+
 type githubReleasePayload struct {
 	TagName     string    `json:"tag_name"`
 	Name        string    `json:"name"`
@@ -365,7 +395,15 @@ type githubReleasePayload struct {
 	} `json:"assets"`
 }
 
-// CheckUpdates 向 GitHub Releases 查詢最新可用版本並更新快取。
+type rollingManifestPayload struct {
+	Channel       string `json:"channel"`
+	Commit        string `json:"commit"`
+	ShortSHA      string `json:"short_sha"`
+	CommitMessage string `json:"commit_message"`
+	BuiltAt       string `json:"built_at"`
+}
+
+// CheckUpdates 依據所選更新通道（main 主線自動建置 或 release 正式版）查詢最新可用版本並更新快取。
 func (s *Service) CheckUpdates(ctx context.Context) (StatusSnapshot, error) {
 	settings := s.GetSettings(ctx)
 
@@ -375,10 +413,150 @@ func (s *Service) CheckUpdates(ctx context.Context) (StatusSnapshot, error) {
 		return s.Status(ctx), errors.New("目前已有更新任務正在執行中，請稍候")
 	}
 	s.state = StateChecking
-	s.stageMessage = fmt.Sprintf("正在從 GitHub (%s) 檢查版本...", settings.Repo)
+	if settings.Channel == "main" {
+		s.stageMessage = fmt.Sprintf("正在從 GitHub (%s) 檢查主線自動建置版本...", settings.Repo)
+	} else {
+		s.stageMessage = fmt.Sprintf("正在從 GitHub (%s) 檢查正式 Release 版本...", settings.Repo)
+	}
 	s.lastError = ""
 	s.mu.Unlock()
 
+	if settings.Channel == "main" {
+		return s.checkMainChannel(ctx, settings)
+	}
+	return s.checkReleaseChannel(ctx, settings)
+}
+
+func (s *Service) checkMainChannel(ctx context.Context, settings Settings) (StatusSnapshot, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/%s", strings.TrimRight(s.apiBaseURL, "/"), settings.Repo, RollingReleaseTag)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return s.failCheck(ctx, fmt.Errorf("建立 GitHub API 請求失敗: %w", err))
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "MyCloud-Updater/"+s.currentVersion)
+	if settings.GitHubToken != "" {
+		req.Header.Set("Authorization", "Bearer "+settings.GitHubToken)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return s.failCheck(ctx, fmt.Errorf("連線 GitHub 失敗: %w", err))
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return s.failCheck(ctx, fmt.Errorf("尚未找到主線自動建置包（%s），請確認 GitHub Actions 的 rolling-bundle 已執行完成", settings.Repo))
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		return s.failCheck(ctx, errors.New("GitHub API 存取受限或達速率上限，請稍後重試或於下方填入 GitHub Token"))
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return s.failCheck(ctx, fmt.Errorf("GitHub API 回傳異常狀態碼 (%d)", resp.StatusCode))
+	}
+
+	var r githubReleasePayload
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&r); err != nil {
+		return s.failCheck(ctx, fmt.Errorf("解析主線更新資訊失敗: %w", err))
+	}
+
+	expectedAsset := ExpectedAssetName(s.targetOS, s.targetArch)
+	var manifestURL string
+	info := ReleaseInfo{
+		TagName:     RollingReleaseTag,
+		Name:        strings.TrimSpace(r.Name),
+		Body:        r.Body,
+		HTMLURL:     r.HTMLURL,
+		Prerelease:  true,
+		PublishedAt: r.PublishedAt,
+	}
+	for _, asset := range r.Assets {
+		if strings.EqualFold(asset.Name, "manifest.json") {
+			manifestURL = asset.BrowserDownloadURL
+		}
+		if strings.EqualFold(asset.Name, expectedAsset) {
+			info.AssetName = asset.Name
+			info.AssetURL = asset.BrowserDownloadURL
+			info.AssetSize = asset.Size
+			info.Compatible = true
+		}
+	}
+
+	remoteShort := ""
+	if manifestURL != "" {
+		if manifest, mErr := s.fetchRollingManifest(ctx, manifestURL, settings.GitHubToken); mErr == nil && manifest != nil {
+			info.CommitSHA = manifest.Commit
+			remoteShort = shortCommit(manifest.ShortSHA)
+			if remoteShort == "" {
+				remoteShort = shortCommit(manifest.Commit)
+			}
+			if manifest.CommitMessage != "" {
+				info.Name = fmt.Sprintf("main @ %s — %s", remoteShort, manifest.CommitMessage)
+			}
+			if t, tErr := time.Parse(time.RFC3339, manifest.BuiltAt); tErr == nil {
+				info.PublishedAt = t
+			}
+		}
+	}
+
+	if remoteShort == "" {
+		remoteShort = r.PublishedAt.UTC().Format("200601021504")
+	}
+	info.InstallKey = "main-" + remoteShort
+	if info.Name == "" {
+		info.Name = fmt.Sprintf("主線自動建置 (%s)", info.InstallKey)
+	}
+
+	localShort := strings.ToLower(shortCommit(s.currentCommit))
+	activeTag := readPointerFile(filepath.Join(s.updateRoot, "current.txt"))
+	isSameCommit := (localShort != "" && localShort != "dev" && strings.EqualFold(localShort, remoteShort)) ||
+		strings.EqualFold(activeTag, info.InstallKey)
+	info.IsCurrent = isSameCommit
+	info.IsNewer = !isSameCommit
+
+	parsed := []ReleaseInfo{info}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	s.releases = parsed
+	s.lastChecked = &now
+	s.state = StateIdle
+	s.progress = 0
+	if info.IsNewer {
+		s.stageMessage = fmt.Sprintf("偵測到主線最新建置（%s），可一鍵下載並實裝", info.InstallKey)
+	} else {
+		s.stageMessage = fmt.Sprintf("目前已是主線最新建置（%s）", info.InstallKey)
+	}
+	s.mu.Unlock()
+
+	s.appendLog("info", fmt.Sprintf("檢查主線自動建置完成（最新=%s、目前=%s）", info.InstallKey, localShort))
+	return s.Status(ctx), nil
+}
+
+func (s *Service) fetchRollingManifest(ctx context.Context, manifestURL, token string) (*rollingManifestPayload, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "MyCloud-Updater/"+s.currentVersion)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("manifest HTTP %d", resp.StatusCode)
+	}
+	var m rollingManifestPayload
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (s *Service) checkReleaseChannel(ctx context.Context, settings Settings) (StatusSnapshot, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=10", strings.TrimRight(s.apiBaseURL, "/"), settings.Repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -414,21 +592,23 @@ func (s *Service) CheckUpdates(ctx context.Context) (StatusSnapshot, error) {
 	expectedAsset := ExpectedAssetName(s.targetOS, s.targetArch)
 	parsed := make([]ReleaseInfo, 0, len(rawReleases))
 	for _, r := range rawReleases {
-		if r.Draft {
+		tag := strings.TrimSpace(r.TagName)
+		if r.Draft || strings.EqualFold(tag, RollingReleaseTag) {
 			continue
 		}
 		if r.Prerelease && !settings.AllowPrerelease {
 			continue
 		}
 		info := ReleaseInfo{
-			TagName:     strings.TrimSpace(r.TagName),
+			TagName:     tag,
+			InstallKey:  tag,
 			Name:        strings.TrimSpace(r.Name),
 			Body:        r.Body,
 			HTMLURL:     r.HTMLURL,
 			Prerelease:  r.Prerelease,
 			PublishedAt: r.PublishedAt,
-			IsNewer:     CompareSemver(r.TagName, s.currentVersion) > 0,
-			IsCurrent:   CompareSemver(r.TagName, s.currentVersion) == 0,
+			IsNewer:     CompareSemver(tag, s.currentVersion) > 0,
+			IsCurrent:   CompareSemver(tag, s.currentVersion) == 0,
 		}
 		if info.Name == "" {
 			info.Name = info.TagName
@@ -452,7 +632,7 @@ func (s *Service) CheckUpdates(ctx context.Context) (StatusSnapshot, error) {
 	s.state = StateIdle
 	s.progress = 0
 	if len(parsed) == 0 {
-		s.stageMessage = "尚未在 GitHub Releases 找到已發布版本（請先建立 v* Tag Release）"
+		s.stageMessage = "尚未在 GitHub Releases 找到正式發布版本（可切換至「主線自動建置」通道免手動發 Release）"
 	} else if parsed[0].IsNewer {
 		s.stageMessage = fmt.Sprintf("偵測到新版本 %s，可一鍵下載並實裝", parsed[0].TagName)
 	} else {
@@ -460,7 +640,7 @@ func (s *Service) CheckUpdates(ctx context.Context) (StatusSnapshot, error) {
 	}
 	s.mu.Unlock()
 
-	s.appendLog("info", fmt.Sprintf("檢查更新完成，共取得 %d 筆 Release 紀錄", len(parsed)))
+	s.appendLog("info", fmt.Sprintf("檢查正式 Release 完成，共取得 %d 筆紀錄", len(parsed)))
 	return s.Status(ctx), nil
 }
 
@@ -504,7 +684,7 @@ func (s *Service) StartApplyRelease(ctx context.Context, tag string) error {
 		}
 	} else {
 		for _, r := range s.releases {
-			if r.TagName == tag {
+			if r.TagName == tag || r.InstallKey == tag {
 				cp := r
 				chosen = &cp
 				break
@@ -541,7 +721,12 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 		s.mu.Unlock()
 	}()
 
-	s.appendLog("info", fmt.Sprintf("開始安裝版本 %s（套件：%s）", rel.TagName, rel.AssetName))
+	installKey := strings.TrimSpace(rel.InstallKey)
+	if installKey == "" {
+		installKey = rel.TagName
+	}
+
+	s.appendLog("info", fmt.Sprintf("開始安裝版本 %s（套件：%s）", installKey, rel.AssetName))
 
 	tmpDir := filepath.Join(s.updateRoot, "tmp")
 	releasesDir := filepath.Join(s.updateRoot, "releases")
@@ -554,7 +739,7 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 		return
 	}
 
-	archivePath := filepath.Join(tmpDir, rel.TagName+"-"+rel.AssetName)
+	archivePath := filepath.Join(tmpDir, installKey+"-"+rel.AssetName)
 	defer os.Remove(archivePath)
 
 	// 1. 下載壓縮包（0% -> 70%）
@@ -567,7 +752,7 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 	s.setProgress(StateExtracting, 75, fmt.Sprintf("正在解壓並驗證 %s...", rel.AssetName))
 	s.appendLog("info", "下載完成，正在解壓並驗證執行檔與前端資源...")
 
-	stagingDir := filepath.Join(tmpDir, "stage-"+rel.TagName)
+	stagingDir := filepath.Join(tmpDir, "stage-"+installKey)
 	_ = os.RemoveAll(stagingDir)
 	defer os.RemoveAll(stagingDir)
 
@@ -576,22 +761,22 @@ func (s *Service) runApplyPipeline(rel ReleaseInfo, settings Settings) {
 		return
 	}
 
-	// 3. 原子移動至 releases/<tag> 並切換 current 指標（90% -> 100%）
-	s.setProgress(StateApplying, 90, fmt.Sprintf("正在切換系統版本至 %s...", rel.TagName))
-	targetDir := filepath.Join(releasesDir, rel.TagName)
+	// 3. 原子移動至 releases/<installKey> 並切換 current 指標（90% -> 100%）
+	s.setProgress(StateApplying, 90, fmt.Sprintf("正在切換系統版本至 %s...", installKey))
+	targetDir := filepath.Join(releasesDir, installKey)
 	_ = os.RemoveAll(targetDir)
 	if err := os.Rename(stagingDir, targetDir); err != nil {
 		s.failApply(fmt.Errorf("部署版本目錄失敗: %w", err))
 		return
 	}
 
-	if err := s.activateReleaseDir(rel.TagName); err != nil {
+	if err := s.activateReleaseDir(installKey); err != nil {
 		s.failApply(err)
 		return
 	}
 
-	s.appendLog("info", fmt.Sprintf("版本 %s 已就緒，正在觸發服務平滑重啟...", rel.TagName))
-	s.triggerGracefulRestart(fmt.Sprintf("已實裝 %s，服務正在重啟中，畫面將於數秒內自動重新連線...", rel.TagName))
+	s.appendLog("info", fmt.Sprintf("版本 %s 已就緒，正在觸發服務平滑重啟...", installKey))
+	s.triggerGracefulRestart(fmt.Sprintf("已實裝 %s，服務正在重啟中，畫面將於數秒內自動重新連線...", installKey))
 }
 
 func (s *Service) downloadAsset(assetURL, destPath string, expectedSize int64, token string) error {

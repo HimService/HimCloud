@@ -112,6 +112,35 @@ func TestCheckApplyAndRollbackFlow(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/repos/HimService/HimCloud/releases/tags/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name":     "latest",
+				"name":         "主線自動建置 (main @ abc1234)",
+				"body":         "自動建置自 main 分支",
+				"html_url":     "https://github.com/HimService/HimCloud/releases/tag/latest",
+				"prerelease":   true,
+				"published_at": time.Now().UTC().Format(time.RFC3339),
+				"assets": []map[string]any{
+					{
+						"name":                 "manifest.json",
+						"browser_download_url": srv.URL + "/download/manifest.json",
+						"size":                 120,
+					},
+					{
+						"name":                 "mycloud-linux-amd64.tar.gz",
+						"browser_download_url": srv.URL + "/download/mycloud-linux-amd64.tar.gz",
+						"size":                 len(tarBytes),
+					},
+				},
+			})
+		case "/download/manifest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"channel":        "main",
+				"commit":         "abc1234567890abcdef1234567890abcdef12345",
+				"short_sha":      "abc1234",
+				"commit_message": "feat: auto rolling build",
+				"built_at":       time.Now().UTC().Format(time.RFC3339),
+			})
 		case "/repos/HimService/HimCloud/releases":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
@@ -148,6 +177,7 @@ func TestCheckApplyAndRollbackFlow(t *testing.T) {
 	svc.targetOS = "linux"
 	svc.targetArch = "amd64"
 	svc.currentVersion = "1.9.0-rc.1"
+	svc.currentCommit = "0000000"
 	svc.httpClient = srv.Client()
 
 	var restarted atomic.Int32
@@ -160,11 +190,11 @@ func TestCheckApplyAndRollbackFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckUpdates 失敗: %v", err)
 	}
-	if !snap.HasUpdate || snap.LatestRelease == nil || snap.LatestRelease.TagName != "v2.0.0" {
-		t.Fatalf("預期偵測到 v2.0.0 更新，實際=%+v", snap)
+	if !snap.HasUpdate || snap.LatestRelease == nil || snap.LatestRelease.InstallKey != "main-abc1234" {
+		t.Fatalf("預期偵測到主線自動建置 main-abc1234，實際=%+v", snap)
 	}
 
-	if err := svc.StartApplyRelease(ctx, "v2.0.0"); err != nil {
+	if err := svc.StartApplyRelease(ctx, "main-abc1234"); err != nil {
 		t.Fatalf("StartApplyRelease 失敗: %v", err)
 	}
 
@@ -181,8 +211,8 @@ func TestCheckApplyAndRollbackFlow(t *testing.T) {
 	}
 
 	after := svc.Status(ctx)
-	if after.Environment.ActiveReleaseTag != "v2.0.0" {
-		t.Fatalf("預期目前啟用版本為 v2.0.0，實際=%q", after.Environment.ActiveReleaseTag)
+	if after.Environment.ActiveReleaseTag != "main-abc1234" {
+		t.Fatalf("預期目前啟用版本為 main-abc1234，實際=%q", after.Environment.ActiveReleaseTag)
 	}
 
 	// 測試還原為映像檔原始版本

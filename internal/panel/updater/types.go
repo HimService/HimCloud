@@ -9,6 +9,12 @@ const (
 	// DefaultRepo 為預設 GitHub Release 來源儲存庫。
 	DefaultRepo = "HimService/HimCloud"
 
+	// DefaultChannel 預設追蹤 main 分支自動建置通道（開發者 push 即自動發布，免手動發 Release）。
+	DefaultChannel = "main"
+
+	// RollingReleaseTag 為 CI 自動維護的滾動更新 Release 標籤。
+	RollingReleaseTag = "latest"
+
 	// MaxArchiveBytes 限制單次更新壓縮包最大 256 MiB，避免惡意或異常超大檔案耗盡磁碟。
 	MaxArchiveBytes = 256 << 20
 
@@ -39,6 +45,7 @@ const (
 // Settings 為管理員可自訂的更新來源與 Webhook 設定。
 type Settings struct {
 	Repo                string `json:"repo"`
+	Channel             string `json:"channel"` // main（自動主線建置）| release（手動正式 Release）
 	AllowPrerelease     bool   `json:"allow_prerelease"`
 	GitHubToken         string `json:"github_token,omitempty"`
 	HasGitHubToken      bool   `json:"has_github_token"`
@@ -54,6 +61,7 @@ type Settings struct {
 func DefaultSettings() Settings {
 	return Settings{
 		Repo:            DefaultRepo,
+		Channel:         DefaultChannel,
 		AllowPrerelease: true,
 		WebhookMethod:   "POST",
 	}
@@ -72,6 +80,8 @@ func (s Settings) Masked() Settings {
 // ReleaseInfo 描述單一 GitHub Release 版本與對應平台的安裝包資訊。
 type ReleaseInfo struct {
 	TagName      string    `json:"tag_name"`
+	InstallKey   string    `json:"install_key"` // 落地於 updates/releases/<install_key> 的唯一目錄名（主線通道為 main-<shortSHA>）
+	CommitSHA    string    `json:"commit_sha,omitempty"`
 	Name         string    `json:"name"`
 	Body         string    `json:"body"`
 	HTMLURL      string    `json:"html_url"`
@@ -119,6 +129,8 @@ type EnvironmentInfo struct {
 // StatusSnapshot 為前端更新中心輪詢使用的完整狀態快照。
 type StatusSnapshot struct {
 	CurrentVersion    string             `json:"current_version"`
+	CurrentCommit     string             `json:"current_commit"`
+	CurrentBuildTime  string             `json:"current_build_time,omitempty"`
 	State             RunState           `json:"state"`
 	ProgressPercent   int                `json:"progress_percent"`
 	StageMessage      string             `json:"stage_message"`

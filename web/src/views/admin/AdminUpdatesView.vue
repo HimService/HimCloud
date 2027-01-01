@@ -5,7 +5,7 @@
       <div>
         <h1 class="text-2xl font-bold text-slate-900 dark:text-white">系統更新中心</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          一鍵檢查 GitHub Releases、容器內熱更新實裝與版本回滾，亦支援外部 Webhook（Watchtower / Portainer）觸發映像更新
+          預設自動追蹤主線最新建置（開發者 push 至 main 即自動產出更新包，免手動發 Release），支援一鍵實裝、版本回滾與外部 Webhook
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -42,6 +42,12 @@
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-xl font-bold text-slate-900 dark:text-white">v{{ normalizeVer(status.current_version) }}</span>
           <span
+            v-if="status.current_commit && status.current_commit !== 'dev'"
+            class="px-2 py-0.5 text-xs rounded-md bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 font-mono"
+          >
+            {{ status.current_commit }}
+          </span>
+          <span
             v-if="status.environment.overlay_active"
             class="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300 font-medium"
           >
@@ -73,7 +79,7 @@
         <div class="flex items-center gap-2 flex-wrap">
           <template v-if="status.latest_release">
             <span class="text-xl font-bold" :class="status.has_update ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'">
-              {{ status.latest_release.tag_name }}
+              {{ status.latest_release.install_key || status.latest_release.tag_name }}
             </span>
             <span
               v-if="status.has_update"
@@ -175,9 +181,9 @@
               type="button"
               class="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors"
               :disabled="isBusy || !status.environment.overlay_supported || !status.latest_release.compatible"
-              @click="applyRelease(status.latest_release.tag_name)"
+              @click="applyRelease(status.latest_release.install_key || status.latest_release.tag_name)"
             >
-              {{ status.latest_release.is_current ? '重新安裝此版本' : `一鍵實裝 ${status.latest_release.tag_name}` }}
+              {{ status.latest_release.is_current ? '重新安裝此版本' : `一鍵實裝 ${status.latest_release.install_key || status.latest_release.tag_name}` }}
             </button>
           </div>
         </div>
@@ -282,7 +288,18 @@
     <section v-if="status" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <!-- GitHub 來源設定 -->
       <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-        <h2 class="text-base font-semibold text-slate-900 dark:text-white">GitHub Release 來源設定</h2>
+        <h2 class="text-base font-semibold text-slate-900 dark:text-white">更新通道與來源設定</h2>
+
+        <label class="block space-y-1 text-xs">
+          <span class="font-medium text-slate-700 dark:text-slate-300">更新通道</span>
+          <select
+            v-model="form.channel"
+            class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+          >
+            <option value="main">主線自動建置（推薦：push 到 main 自動更新，免手動發 Release）</option>
+            <option value="release">正式 Release 版本（僅追蹤手動建立的 v* Tag）</option>
+          </select>
+        </label>
 
         <label class="block space-y-1 text-xs">
           <span class="font-medium text-slate-700 dark:text-slate-300">GitHub 儲存庫（owner/repo）</span>
@@ -419,6 +436,8 @@ import { useConfirm } from '@/composables/useConfirm'
 
 interface ReleaseInfo {
   tag_name: string
+  install_key?: string
+  commit_sha?: string
   name: string
   body: string
   html_url: string
@@ -443,6 +462,8 @@ interface InstalledRelease {
 
 interface UpdateStatus {
   current_version: string
+  current_commit?: string
+  current_build_time?: string
   state: 'idle' | 'checking' | 'downloading' | 'extracting' | 'applying' | 'restarting' | 'webhook_triggered' | 'error'
   progress_percent: number
   stage_message: string
@@ -467,6 +488,7 @@ interface UpdateStatus {
   }
   settings: {
     repo: string
+    channel: 'main' | 'release'
     allow_prerelease: boolean
     has_github_token: boolean
     webhook_url: string
@@ -491,6 +513,7 @@ const clearWebhookAuth = ref(false)
 
 const form = reactive({
   repo: 'HimService/HimCloud',
+  channel: 'main' as 'main' | 'release',
   allow_prerelease: true,
   github_token: '',
   webhook_url: '',
@@ -534,6 +557,7 @@ function formatClock(iso: string): string {
 
 function syncFormFromStatus(snap: UpdateStatus) {
   form.repo = snap.settings.repo || 'HimService/HimCloud'
+  form.channel = snap.settings.channel === 'release' ? 'release' : 'main'
   form.allow_prerelease = Boolean(snap.settings.allow_prerelease)
   form.webhook_url = snap.settings.webhook_url || ''
   form.webhook_method = snap.settings.webhook_method === 'GET' ? 'GET' : 'POST'
@@ -631,6 +655,7 @@ async function saveSettings() {
       body: JSON.stringify({
         settings: {
           repo: form.repo.trim(),
+          channel: form.channel,
           allow_prerelease: form.allow_prerelease,
           github_token: form.github_token.trim(),
           webhook_url: form.webhook_url.trim(),
