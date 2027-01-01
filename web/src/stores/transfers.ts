@@ -21,6 +21,19 @@ export type TransferStatus =
 
 export type UploadConflictAction = 'replace' | 'keep_both'
 
+export type PrepareStage = 'scanning' | 'folders' | 'conflicts'
+
+export interface PreparingUploadBatch {
+  id: string
+  label: string
+  stage: PrepareStage
+  detail: string
+  processed: number
+  total: number
+  totalFiles: number
+  startedAt: number
+}
+
 export interface TransferTask {
   id: string
   uploadId: string
@@ -211,6 +224,7 @@ export type TransferMode = 'cloudflare' | 'direct' | 'custom'
 
 export const useTransferStore = defineStore('transfers', () => {
   const tasks = ref<TransferTask[]>([])
+  const preparingBatches = ref<PreparingUploadBatch[]>([])
   const transferMode = ref<TransferMode>('cloudflare')
   const concurrency = ref(DEFAULT_CHUNK_CONCURRENCY)
   // 依帳號方案限制同時上傳的檔案數量
@@ -324,10 +338,10 @@ export const useTransferStore = defineStore('transfers', () => {
     }, 1000)
   }
 
-  // 關閉分頁／重新整理前提醒：只要仍有上傳中或校驗中任務就觸發瀏覽器確認
+  // 關閉分頁／重新整理前提醒：只要仍有上傳中、校驗中或準備中任務就觸發瀏覽器確認
   if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', (e: BeforeUnloadEvent) => {
-      if (activeCount.value > 0) {
+      if (activeCount.value > 0 || preparingBatches.value.length > 0) {
         e.preventDefault()
         e.returnValue = ''
       }
@@ -362,6 +376,48 @@ export const useTransferStore = defineStore('transfers', () => {
   const activeTaskXhrs = new Map<string, Set<XMLHttpRequest>>()
   // 單飛鎖：避免同一個 uploadId 的多個併發分片同時觸發 refresh-token
   const tokenRefreshInFlight = new Map<string, Promise<void>>()
+
+  const isPreparing = computed(() => preparingBatches.value.length > 0)
+  const preparingFileCount = computed(() =>
+    preparingBatches.value.reduce((acc, b) => acc + Math.max(0, b.totalFiles), 0),
+  )
+
+  function beginPrepareBatch(options: {
+    label: string
+    stage: PrepareStage
+    detail: string
+    totalFiles?: number
+    total?: number
+  }): string {
+    const id = crypto.randomUUID ? crypto.randomUUID() : `prep-${Date.now()}-${Math.random()}`
+    preparingBatches.value.push({
+      id,
+      label: options.label,
+      stage: options.stage,
+      detail: options.detail,
+      processed: 0,
+      total: options.total ?? 0,
+      totalFiles: options.totalFiles ?? 0,
+      startedAt: Date.now(),
+    })
+    return id
+  }
+
+  function updatePrepareBatch(
+    id: string,
+    patch: Partial<Pick<PreparingUploadBatch, 'label' | 'stage' | 'detail' | 'processed' | 'total' | 'totalFiles'>>,
+  ) {
+    const target = preparingBatches.value.find((b) => b.id === id)
+    if (!target) return
+    Object.assign(target, patch)
+  }
+
+  function endPrepareBatch(id: string) {
+    const idx = preparingBatches.value.findIndex((b) => b.id === id)
+    if (idx >= 0) {
+      preparingBatches.value.splice(idx, 1)
+    }
+  }
 
   const activeCount = computed(() =>
     tasks.value.filter((t) => t.status === 'uploading' || t.status === 'verifying' || t.status === 'queued').length,
@@ -597,6 +653,7 @@ export const useTransferStore = defineStore('transfers', () => {
         abortTaskXhrs(t.id)
       }
       tasks.value = []
+      preparingBatches.value = []
       sseSource?.close()
       sseSource = null
     }
@@ -1051,7 +1108,8 @@ export const useTransferStore = defineStore('transfers', () => {
   }
 
   return {
-    tasks, missingCount, networkChanged,
+    tasks, preparingBatches, isPreparing, preparingFileCount, missingCount, networkChanged,
+    beginPrepareBatch, updatePrepareBatch, endPrepareBatch,
     transferMode,
     canDisableChunking,
     concurrency,

@@ -190,19 +190,48 @@
 
     <!-- 即時上傳進度卡片（直接顯示於硬碟區塊，無須切換頁面即可掌握進度） -->
     <div
-      v-if="visibleTransfers.length > 0"
+      v-if="visibleTransfers.length > 0 || transfers.preparingBatches.length > 0"
       class="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/60 shadow-sm space-y-2.5"
     >
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span class="font-semibold text-blue-700 dark:text-blue-300">
-          上傳 {{transfers.overallPercent}}% · 排隊 {{transfers.queuedCount}} · {{formatBytes(transfers.totalSpeedBps)}}/s
+          <template v-if="visibleTransfers.length > 0">
+            上傳 {{transfers.overallPercent}}% · 排隊 {{transfers.queuedCount}} · {{formatBytes(transfers.totalSpeedBps)}}/s
+            <span v-if="transfers.preparingBatches.length > 0" class="ml-1.5 text-blue-500 dark:text-blue-400">
+              · 準備中 {{ transfers.preparingBatches.length }} 批
+            </span>
+          </template>
+          <template v-else>
+            正在準備上傳佇列{{ transfers.preparingFileCount > 0 ? `（${transfers.preparingFileCount} 個檔案）` : '' }}...
+          </template>
         </span>
         <div class="flex flex-wrap items-center gap-3">
-          <button @click="transfers.pauseAll()">全部暫停</button><button @click="transfers.resumeAll()">全部繼續</button>
+          <template v-if="visibleTransfers.length > 0">
+            <button @click="transfers.pauseAll()">全部暫停</button><button @click="transfers.resumeAll()">全部繼續</button>
+          </template>
           <RouterLink to="/transfers" class="text-blue-600 hover:underline">前往傳輸中心</RouterLink>
           <button type="button" class="text-blue-600 hover:underline" :aria-expanded="!uploadsMinimized" @click="uploadsMinimized = !uploadsMinimized">
             {{ uploadsMinimized ? '展開' : '最小化' }}
           </button>
+        </div>
+      </div>
+      <div v-show="!uploadsMinimized" v-for="batch in transfers.preparingBatches" :key="batch.id" class="space-y-1">
+        <div class="flex items-center justify-between text-xs gap-3">
+          <span class="font-medium truncate max-w-sm">{{ batch.label }}</span>
+          <span class="shrink-0 font-semibold text-blue-600 dark:text-blue-400">
+            {{ batch.detail }}
+          </span>
+        </div>
+        <div class="meter-track overflow-hidden">
+          <div
+            v-if="batch.total > 0"
+            class="h-full rounded-full bg-blue-500 transition-all duration-200"
+            :style="{ width: `${Math.min(100, Math.round((batch.processed / batch.total) * 100))}%` }"
+          />
+          <div
+            v-else
+            class="h-full w-1/3 rounded-full bg-blue-500/80 animate-pulse"
+          />
         </div>
       </div>
       <div v-show="!uploadsMinimized" v-for="t in visibleTransfers" :key="t.id" class="space-y-1">
@@ -784,6 +813,12 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useInputDialogStore } from '@/stores/inputDialog'
 import { copyToClipboard } from '@/utils/clipboard'
 import { encryptFileForUpload, MAX_E2EE_FILE_BYTES } from '@/utils/e2ee'
+import {
+  DEFAULT_CONFLICT_CHECK_CONCURRENCY,
+  ensureFolderHierarchy,
+  extractParentDir,
+  runWithConcurrency,
+} from '@/utils/folderUpload'
 import {
   canManageDrive,
   canWriteDrive,
@@ -1377,9 +1412,11 @@ function handleConflictDecision(payload: { choice: ConflictChoice; applyToAll: b
 }
 
 // 統一上傳前同名衝突預檢與批次彈窗決策（支援單檔、多檔、拖曳與資料夾合併上傳）
+// 改為分組受控併發檢查，每檢查完一個資料夾就立即將無衝突檔案排入上傳佇列，不需等全部資料夾掃完才開始上傳
 async function enqueueItemsWithConflictCheck(
   driveId: string,
   items: Array<{ file: File; parentId: string; folderLabel: string }>,
+  existingBatchId?: string,
 ) {
   if (items.length === 0) return
 
@@ -1391,12 +1428,32 @@ async function enqueueItemsWithConflictCheck(
     byParent.set(item.parentId, list)
   }
 
-  const conflicts: UploadConflictEntry[] = []
-  const conflictKeySet = new Set<string>()
-  const cleanItems: Array<{ file: File; parentId: string }> = []
+  const groups = Array.from(byParent.entries())
+  const batchId =
+    existingBatchId ||
+    transfers.beginPrepareBatch({
+      label: items.length === 1 ? items[0].file.name : `準備上傳 ${items.length} 個檔案`,
+      stage: 'conflicts',
+      detail: '正在檢查同名檔案...',
+      totalFiles: items.length,
+      total: groups.length,
+    })
 
-  for (const [parentId, group] of byParent.entries()) {
-    try {
+  if (existingBatchId) {
+    transfers.updatePrepareBatch(batchId, {
+      stage: 'conflicts',
+      detail: `正在檢查同名檔案（0/${groups.length}）`,
+      processed: 0,
+      total: groups.length,
+      totalFiles: items.length,
+    })
+  }
+
+  const conflicts: UploadConflictEntry[] = []
+  let checkedGroups = 0
+
+  try {
+    await runWithConcurrency(groups, DEFAULT_CONFLICT_CHECK_CONCURRENCY, async ([parentId, group]) => {
       const res = await apiRequest<{
         conflicts: Array<{
           name: string
@@ -1412,12 +1469,12 @@ async function enqueueItemsWithConflictCheck(
           names: group.map((g) => g.file.name),
         }),
       })
+
       const conflictByName = new Map((res.conflicts || []).map((c) => [c.name, c]))
+      const cleanFiles: File[] = []
       for (const g of group) {
         const hit = conflictByName.get(g.file.name)
         if (hit) {
-          const key = `${parentId}::${g.file.name}`
-          conflictKeySet.add(key)
           conflicts.push({
             file: g.file,
             parentId,
@@ -1428,18 +1485,27 @@ async function enqueueItemsWithConflictCheck(
             suggestedName: hit.suggested_name,
           })
         } else {
-          cleanItems.push({ file: g.file, parentId })
+          cleanFiles.push(g.file)
         }
       }
-    } catch {
-      actionError.value='無法確認同名檔案，已暫停加入佇列。請確認連線後重試。'
-      return
-    }
-  }
 
-  // 無衝突的檔案直接排入上傳佇列
-  for (const item of cleanItems) {
-    transfers.enqueueFiles(driveId, item.parentId, [item.file], 'replace')
+      // 無衝突檔案立即進入上傳佇列並開始傳輸，不需等待其餘資料夾檢查完畢
+      if (cleanFiles.length > 0) {
+        transfers.enqueueFiles(driveId, parentId, cleanFiles, 'replace')
+      }
+
+      checkedGroups += 1
+      transfers.updatePrepareBatch(batchId, {
+        processed: checkedGroups,
+        total: groups.length,
+        detail: `正在檢查同名檔案（${checkedGroups}/${groups.length}）`,
+      })
+    })
+  } catch {
+    actionError.value = '無法確認同名檔案，已暫停加入佇列。請確認連線後重試。'
+    return
+  } finally {
+    transfers.endPrepareBatch(batchId)
   }
 
   if (conflicts.length === 0) return
@@ -1497,46 +1563,85 @@ async function handleFolderUpload(e: Event) {
   await uploadTree(selected.map(file=>({file,rel:file.webkitRelativePath||file.name})))
 }
 
-async function uploadTree(selected:{file:File;rel:string}[]){
-  const driveId = selectedDriveId.value
-  const rootFolder=currentParentId.value
-  const folderCache = new Map<string, string>()
-  folderCache.set('', rootFolder)
+async function uploadTree(selected: { file: File; rel: string }[], existingBatchId?: string) {
+  if (selected.length === 0) {
+    if (existingBatchId) transfers.endPrepareBatch(existingBatchId)
+    return
+  }
 
-  const ensureFolder = async (dirPath: string): Promise<string> => {
-    if (folderCache.has(dirPath)) return folderCache.get(dirPath)!
-    const parts = dirPath.split('/').filter(Boolean)
-    let acc = ''
-    let parentId = rootFolder
-    for (const part of parts) {
-      acc = acc ? `${acc}/${part}` : part
-      if (!folderCache.has(acc)) {
+  const driveId = selectedDriveId.value
+  const rootFolder = currentParentId.value
+  const firstRootName = selected[0].rel.split('/')[0] || '資料夾'
+  const batchLabel = `資料夾「${firstRootName}」（${selected.length} 個檔案）`
+  const batchId =
+    existingBatchId ||
+    transfers.beginPrepareBatch({
+      label: batchLabel,
+      stage: 'folders',
+      detail: '正在準備建立資料夾結構...',
+      totalFiles: selected.length,
+    })
+
+  if (existingBatchId) {
+    transfers.updatePrepareBatch(batchId, {
+      label: batchLabel,
+      stage: 'folders',
+      detail: '正在準備建立資料夾結構...',
+      totalFiles: selected.length,
+      processed: 0,
+      total: 0,
+    })
+  }
+
+  // 先讓出一個微任務/繪製週期，確保「準備中佇列卡片」立即渲染到畫面上
+  await nextTick()
+
+  let handedOffToConflictCheck = false
+  try {
+    const folderCache = await ensureFolderHierarchy({
+      rootParentId: rootFolder,
+      relativePaths: selected.map((item) => item.rel),
+      createFolder: async (parentId, name) => {
         const res = await apiRequest<{ file: FileItem }>('/api/v1/folders', {
           method: 'POST',
           body: JSON.stringify({
             drive_id: driveId,
             parent_id: parentId,
-            name: part,
+            name,
             reuse_existing: true,
           }),
         })
-        folderCache.set(acc, res.file.id)
-      }
-      parentId = folderCache.get(acc)!
+        return res.file.id
+      },
+      onProgress: (created, total) => {
+        transfers.updatePrepareBatch(batchId, {
+          stage: 'folders',
+          processed: created,
+          total,
+          detail: total > 0 ? `正在建立資料夾結構（${created}/${total}）` : '正在檢查同名檔案...',
+        })
+      },
+      onTopLevelReady: () => {
+        // 頂層資料夾建好即非同步刷新列表，不阻塞後續檔案排入上傳佇列
+        void loadFiles()
+      },
+    })
+
+    const uploadPlan = selected.map(({ file, rel }) => {
+      const dirPart = extractParentDir(rel)
+      const targetParent = folderCache.get(dirPart) ?? rootFolder
+      return { file, parentId: targetParent, folderLabel: dirPart }
+    })
+
+    handedOffToConflictCheck = true
+    await enqueueItemsWithConflictCheck(driveId, uploadPlan, batchId)
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : '建立資料夾結構失敗，請確認連線後重試'
+  } finally {
+    if (!handedOffToConflictCheck) {
+      transfers.endPrepareBatch(batchId)
     }
-    return parentId
   }
-
-  const uploadPlan: Array<{ file: File; parentId: string; folderLabel: string }> = []
-  for (const {file,rel} of selected) {
-    const lastSlash = rel.lastIndexOf('/')
-    const dirPart = lastSlash >= 0 ? rel.slice(0, lastSlash) : ''
-    const targetParent = await ensureFolder(dirPart)
-    uploadPlan.push({ file, parentId: targetParent, folderLabel: dirPart })
-  }
-
-  await loadFiles()
-  await enqueueItemsWithConflictCheck(driveId, uploadPlan)
 }
 
 async function handleE2EEUpload(e: Event) {
@@ -1597,11 +1702,27 @@ async function handleDrop(e: DragEvent) {
   if (e.dataTransfer?.files && e.dataTransfer.files.length > 0 && selectedDriveId.value) {
     const roots=Array.from(e.dataTransfer.items).map(x=>x.webkitGetAsEntry?.())
     if(roots.some(x=>x?.isDirectory)){
+      const firstDirName = roots.find((x) => x?.isDirectory)?.name || '資料夾'
+      const batchId = transfers.beginPrepareBatch({
+        label: `資料夾「${firstDirName}」`,
+        stage: 'scanning',
+        detail: '正在掃描拖曳的資料夾內容...',
+      })
       const tree:{file:File;rel:string}[]=[]
+      let lastScanUpdate = 0
       const visit=async(x:FileSystemEntry,prefix:string):Promise<void>=>{
         if(x.isFile){
          const file=await new Promise<File>((resolve,reject)=>(x as FileSystemFileEntry).file(resolve,reject))
-         tree.push({file,rel:prefix+x.name});return
+         tree.push({file,rel:prefix+x.name})
+         const now = Date.now()
+         if (now - lastScanUpdate >= 120) {
+           lastScanUpdate = now
+           transfers.updatePrepareBatch(batchId, {
+             totalFiles: tree.length,
+             detail: `正在掃描資料夾內容（已找到 ${tree.length} 個檔案）...`,
+           })
+         }
+         return
         }
         const reader=(x as FileSystemDirectoryEntry).createReader()
         while(true){
@@ -1611,11 +1732,16 @@ async function handleDrop(e: DragEvent) {
         }
       }
       const target=folderKey.value
+      let handedOff = false
       try{
        for(const root of roots)if(root)await visit(root,'')
        if(target!==folderKey.value)throw Error('目標資料夾已變更，請重新拖曳')
-       await uploadTree(tree)
+       handedOff = true
+       await uploadTree(tree, batchId)
       }catch(err){actionError.value=String(err)}
+      finally{
+       if (!handedOff) transfers.endPrepareBatch(batchId)
+      }
       return
     }
     const dropped = Array.from(e.dataTransfer.files)

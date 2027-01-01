@@ -99,7 +99,7 @@ onUnmounted(()=>{clearInterval(interval);clearTimeout(refresh);window.removeEven
      <button v-for="s in suggestions" :key="s" type="button" class="block p-2 text-sm text-left w-full truncate" @mousedown.prevent @click="submit(s)">{{s}}</button>
     </div>
    </form>
-   <RouterLink to="/transfers" title="傳輸中心" class="flex text-xs gap-1"><ArrowUpDown class="size-5"/>{{tasks.activeCount||''}}</RouterLink>
+   <RouterLink to="/transfers" title="傳輸中心" class="flex text-xs gap-1"><ArrowUpDown class="size-5"/>{{tasks.activeCount||(tasks.isPreparing?'…':'')}}</RouterLink>
    <RouterLink to="/notifications" title="通知中心" class="relative"><Bell class="size-5"/><i v-if="ux.unread&&ux.prefs.alerts" class="absolute right-0 top-0 size-2 rounded-full bg-red-500"/></RouterLink>
    <button @click.stop="profile=!profile" class="rounded-full size-9 bg-blue-600 text-white font-semibold" aria-label="帳號選單"><img v-if="typeof ux.prefs.avatar==='string'&&ux.prefs.avatar?.startsWith('data:image/jpeg;base64,')" :src="ux.prefs.avatar" class="rounded-full size-9" alt=""><template v-else>{{(ux.prefs.nickname||auth.user?.username||'').slice(0,1).toUpperCase()}}</template></button>
    <div v-if="profile" class="panel absolute right-4 top-14 w-60 shadow-lg" @click.stop>
@@ -113,7 +113,10 @@ onUnmounted(()=>{clearInterval(interval);clearTimeout(refresh);window.removeEven
     有 {{ tasks.missingCount }} 個未完成的上傳 · 前往傳輸中心選取原檔續傳 →
   </RouterLink>
   <p v-if="!online" class="bg-amber-100 text-amber-900 text-sm p-2 text-center">網路已中斷，連線恢復後會自動繼續上傳</p>
-  <RouterLink v-if="tasks.activeCount&&route.name!=='drive-detail'&&route.name!=='transfers'" to="/transfers" class="fixed z-30 bottom-24 lg:bottom-6 right-5 panel shadow-lg text-sm">上傳 {{tasks.overallPercent}}% · {{formatBytes(tasks.totalSpeedBps)}}/s · 排隊 {{tasks.queuedCount}}</RouterLink>
+  <RouterLink v-if="(tasks.activeCount||tasks.isPreparing)&&route.name!=='drive-detail'&&route.name!=='transfers'" to="/transfers" class="fixed z-30 bottom-24 lg:bottom-6 right-5 panel shadow-lg text-sm">
+    <template v-if="tasks.activeCount">上傳 {{tasks.overallPercent}}% · {{formatBytes(tasks.totalSpeedBps)}}/s · 排隊 {{tasks.queuedCount}}<template v-if="tasks.isPreparing"> · 準備中</template></template>
+    <template v-else>正在準備上傳佇列{{ tasks.preparingFileCount ? `（${tasks.preparingFileCount} 個檔案）` : '' }}...</template>
+  </RouterLink>
   <main class="p-4 lg:p-8 pb-24"><AnnouncementBar/><RouterView v-slot="{Component}"><component :is="Component" :key="route.name" class="page-in"/></RouterView></main>
  </div>
  <nav class="fixed bottom-0 inset-x-0 lg:hidden z-20 bg-white dark:bg-slate-900 flex justify-around py-3 text-xs">

@@ -10,6 +10,28 @@
     <p v-if="transfers.missingCount" class="rounded-xl bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200 p-4 text-sm">
       上次有 {{ transfers.missingCount }} 個上傳未完成。請選取原檔，系統會核對節點進度並跳過已完成的分片。
     </p>
+    <div
+      v-if="transfers.preparingBatches.length > 0"
+      class="rounded-2xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/60 p-4 space-y-2.5"
+    >
+      <div class="text-xs font-semibold text-blue-700 dark:text-blue-300">
+        正在準備上傳佇列（{{ transfers.preparingBatches.length }} 批）
+      </div>
+      <div v-for="batch in transfers.preparingBatches" :key="batch.id" class="space-y-1">
+        <div class="flex items-center justify-between text-xs gap-3">
+          <span class="font-medium truncate">{{ batch.label }}</span>
+          <span class="shrink-0 font-semibold text-blue-600 dark:text-blue-400">{{ batch.detail }}</span>
+        </div>
+        <div class="meter-track overflow-hidden">
+          <div
+            v-if="batch.total > 0"
+            class="h-full rounded-full bg-blue-500 transition-all duration-200"
+            :style="{ width: `${Math.min(100, Math.round((batch.processed / batch.total) * 100))}%` }"
+          />
+          <div v-else class="h-full w-1/3 rounded-full bg-blue-500/80 animate-pulse" />
+        </div>
+      </div>
+    </div>
     <details class="panel text-sm"><summary class="cursor-pointer">此裝置的分塊重試設定</summary><div class="mt-4 flex gap-4 flex-wrap"><label>重試次數 <select v-model="attempts" class="field" @change="persistRetry"><option v-for="n in 9" :value="n-1" :key="n">{{n-1}}</option></select></label><label>初始間隔 <select v-model="delay" class="field" @change="persistRetry"><option v-for="n in [400,800,1500,3000,5000]" :value="n" :key="n">{{n}} ms</option></select></label></div></details>
     <!-- 頂部標題與批次控制列 -->
     <div class="flex flex-wrap items-center justify-between gap-4">

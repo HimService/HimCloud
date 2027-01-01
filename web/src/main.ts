@@ -22,3 +22,10 @@ if (navigator.userAgent.includes('MyCloudDesktop/')) {
   const transfers = useTransferStore()
   watch(() => transfers.activeCount + transfers.queuedCount > 0, busy => bridge?.postMessage(busy), {immediate:true})
 }
+
+// 將 Service Worker 註冊移至外部模組腳本，避免正式環境嚴格 CSP (script-src 'self') 阻擋 index.html 行內腳本
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  })
+}
