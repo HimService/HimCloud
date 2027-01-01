@@ -33,6 +33,7 @@ import (
 	"github.com/mycloud/mycloud/internal/panel/plugins"
 	"github.com/mycloud/mycloud/internal/panel/redeem"
 	"github.com/mycloud/mycloud/internal/panel/remotedl"
+	"github.com/mycloud/mycloud/internal/panel/updater"
 	"github.com/mycloud/mycloud/internal/panel/wopi"
 	"github.com/mycloud/mycloud/internal/shared/config"
 	"github.com/mycloud/mycloud/internal/shared/logging"
@@ -67,6 +68,7 @@ type Server struct {
 	passkeyCh      *auth.PasskeyChallengeStore
 	eventBus       *eventbus.Bus
 	pluginMgr      *plugins.Manager
+	updaterSvc     *updater.Service
 	localNodeSvc   *nodesvc.Service
 	nodeRouter     chi.Router // 僅 All-in-One 模式不為 nil
 	onFactoryReset func()
@@ -76,6 +78,13 @@ type Server struct {
 // SetFactoryResetHandler 註冊線上回復原廠回呼（關閉資料庫並徹底清除所有資料檔）。
 func (s *Server) SetFactoryResetHandler(fn func()) {
 	s.onFactoryReset = fn
+}
+
+// SetRestartHandler 註冊系統更新／回滾完成後的平滑重啟回呼。
+func (s *Server) SetRestartHandler(fn func()) {
+	if s.updaterSvc != nil {
+		s.updaterSvc.SetRestartHandler(fn)
+	}
 }
 
 // NewServer 建立 Panel HTTP 伺服器。
@@ -116,6 +125,7 @@ func NewServer(
 	s.passkeyCh = auth.NewPasskeyChallengeStore(5 * time.Minute)
 	s.eventBus = eventbus.New(logger)
 	s.pluginMgr = plugins.NewManager(cfg.Plugins, store, s.eventBus, logger)
+	s.updaterSvc = updater.NewService(store, cfg, logger)
 	s.pluginMgr.SetHostServices(plugins.HostServices{
 		IssueFileDownloadURL: s.issuePluginFileDownloadURL,
 		SendNotification: func(ctx context.Context, req pluginrpc.HostNotifyParams) error {
@@ -417,6 +427,14 @@ func (s *Server) Router() http.Handler {
 				adm.Put("/settings/webhook", s.handleAdminSetWebhook)
 				adm.Get("/audit-logs", s.handleAdminListAuditLogs)
 				adm.Post("/factory-reset", s.handleAdminFactoryReset)
+
+				// 系統更新中心（檢查 GitHub Releases、一鍵下載實裝、回滾與外部 Webhook 觸發）
+				adm.Get("/updates/status", s.handleAdminUpdateStatus)
+				adm.Put("/updates/settings", s.handleAdminSaveUpdateSettings)
+				adm.Post("/updates/check", s.handleAdminCheckUpdates)
+				adm.Post("/updates/apply", s.handleAdminApplyUpdate)
+				adm.Post("/updates/rollback", s.handleAdminRollbackUpdate)
+				adm.Post("/updates/webhook", s.handleAdminTriggerUpdateWebhook)
 
 				// Panel 插件管理中心（新插件預設停用，須管理員審閱權限後手動啟用）
 				adm.Get("/plugins", s.handleAdminListPlugins)

@@ -162,6 +162,12 @@ const router = createRouter({
           component: () => import('@/views/admin/AdminPluginsView.vue'),
           meta: { requiresAdmin: true },
         },
+        {
+          path: 'updates',
+          name: 'admin-updates',
+          component: () => import('@/views/admin/AdminUpdatesView.vue'),
+          meta: { requiresAdmin: true },
+        },
       ],
     },
   ],

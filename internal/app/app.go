@@ -27,10 +27,17 @@ import (
 	"github.com/mycloud/mycloud/internal/panel/nodes"
 	panelsqlite "github.com/mycloud/mycloud/internal/panel/repository/sqlite"
 	"github.com/mycloud/mycloud/internal/panel/scheduler"
+	"github.com/mycloud/mycloud/internal/panel/updater"
 	"github.com/mycloud/mycloud/internal/shared/config"
 	"github.com/mycloud/mycloud/internal/shared/logging"
 	"github.com/mycloud/mycloud/internal/shared/security"
 )
+
+// ErrRestartRequested 表示系統更新或回滾已套用完成，請求外層主程式以 ExitCodeRestart 結束並由啟動器無縫拉起新版本。
+var ErrRestartRequested = errors.New("restart requested by system updater")
+
+// ExitCodeRestart 為通知容器入口腳本進行無縫重啟的專用結束碼。
+const ExitCodeRestart = updater.ExitCodeRestart
 
 // Run 依據設定啟動 MyCloud（all-in-one / panel / node），並處理 SIGINT/SIGTERM 安全關機。
 func Run(cfg *config.Config) error {
@@ -140,8 +147,13 @@ func runPanelFamily(ctx context.Context, cfg *config.Config, logger *slog.Logger
 		logger.Warn("初始化 Panel 插件子系統時發生警告", "error", err)
 	}
 	var resetRequested bool
+	var restartRequested bool
 	apiServer.SetFactoryResetHandler(func() {
 		resetRequested = true
+		cancelRun()
+	})
+	apiServer.SetRestartHandler(func() {
+		restartRequested = true
 		cancelRun()
 	})
 
@@ -177,6 +189,10 @@ func runPanelFamily(ctx context.Context, cfg *config.Config, logger *slog.Logger
 		}
 		logger.Info("已徹底完成回復原廠設定，請重新啟動 MyCloud", "removed_paths", removed)
 		return nil
+	}
+	if restartRequested {
+		logger.Info("系統更新已套用，正在平滑結束舊行程以重新啟動新版本")
+		return ErrRestartRequested
 	}
 	return err
 }

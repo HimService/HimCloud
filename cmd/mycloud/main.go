@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -70,6 +71,9 @@ func main() {
 	}
 
 	if err := app.Run(cfg); err != nil {
+		if errors.Is(err, app.ErrRestartRequested) {
+			os.Exit(app.ExitCodeRestart)
+		}
 		fmt.Fprintf(os.Stderr, "執行失敗: %v\n", err)
 		os.Exit(1)
 	}

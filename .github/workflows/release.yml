@@ -41,8 +41,12 @@ jobs:
           go-version-file: go.mod
 
       - name: Build multi-platform binaries (CGO_ENABLED=0)
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           mkdir -p release-artifacts
+          VERSION_CLEAN="${RELEASE_TAG#v}"
+          LDFLAGS="-s -w -X github.com/mycloud/mycloud/internal/shared/version.Version=${VERSION_CLEAN}"
           build_bundle() {
             local os="$1"
             local arch="$2"
@@ -50,10 +54,10 @@ jobs:
             local pkg_dir="release-artifacts/mycloud-${os}-${arch}"
             mkdir -p "${pkg_dir}/web"
 
-            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="-s -w" -o "${pkg_dir}/mycloud${ext}" ./cmd/mycloud
-            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="-s -w" -o "${pkg_dir}/mycloud-panel${ext}" ./cmd/panel
-            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="-s -w" -o "${pkg_dir}/mycloud-node${ext}" ./cmd/node
-            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="-s -w" -o "${pkg_dir}/mycloud-sync${ext}" ./cmd/mycloud-sync
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${LDFLAGS}" -o "${pkg_dir}/mycloud${ext}" ./cmd/mycloud
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${LDFLAGS}" -o "${pkg_dir}/mycloud-panel${ext}" ./cmd/panel
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${LDFLAGS}" -o "${pkg_dir}/mycloud-node${ext}" ./cmd/node
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -ldflags="${LDFLAGS}" -o "${pkg_dir}/mycloud-sync${ext}" ./cmd/mycloud-sync
 
             cp -r web/dist "${pkg_dir}/web/dist"
             cp config.example.yaml config.panel.example.yaml config.node.example.yaml README.md "${pkg_dir}/"

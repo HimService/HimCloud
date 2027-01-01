@@ -1,0 +1,135 @@
+package updater
+
+import "time"
+
+const (
+	// SettingKey 為系統更新設定在 system_settings 資料表的鍵名。
+	SettingKey = "system.updater"
+
+	// DefaultRepo 為預設 GitHub Release 來源儲存庫。
+	DefaultRepo = "HimService/HimCloud"
+
+	// MaxArchiveBytes 限制單次更新壓縮包最大 256 MiB，避免惡意或異常超大檔案耗盡磁碟。
+	MaxArchiveBytes = 256 << 20
+
+	// MaxExtractedFileBytes 限制單一解壓縮檔案上限（防解壓炸彈）。
+	MaxExtractedFileBytes = 128 << 20
+
+	// MaxLogEntries 保留最近 60 筆更新執行步驟紀錄供前端即時顯示。
+	MaxLogEntries = 60
+
+	// ExitCodeRestart 為通知容器入口腳本進行無縫重啟的專用結束碼。
+	ExitCodeRestart = 75
+)
+
+// RunState 描述目前更新管線所處狀態。
+type RunState string
+
+const (
+	StateIdle             RunState = "idle"
+	StateChecking         RunState = "checking"
+	StateDownloading      RunState = "downloading"
+	StateExtracting       RunState = "extracting"
+	StateApplying         RunState = "applying"
+	StateRestarting       RunState = "restarting"
+	StateWebhookTriggered RunState = "webhook_triggered"
+	StateError            RunState = "error"
+)
+
+// Settings 為管理員可自訂的更新來源與 Webhook 設定。
+type Settings struct {
+	Repo                string `json:"repo"`
+	AllowPrerelease     bool   `json:"allow_prerelease"`
+	GitHubToken         string `json:"github_token,omitempty"`
+	HasGitHubToken      bool   `json:"has_github_token"`
+	WebhookURL          string `json:"webhook_url"`
+	WebhookMethod       string `json:"webhook_method"`
+	WebhookAuthHeader   string `json:"webhook_auth_header"`
+	WebhookAuthValue    string `json:"webhook_auth_value,omitempty"`
+	HasWebhookAuthValue bool   `json:"has_webhook_auth_value"`
+	AllowPrivateWebhook bool   `json:"allow_private_webhook"`
+}
+
+// DefaultSettings 回傳預設系統更新設定。
+func DefaultSettings() Settings {
+	return Settings{
+		Repo:            DefaultRepo,
+		AllowPrerelease: true,
+		WebhookMethod:   "POST",
+	}
+}
+
+// Masked 回傳移除敏感憑證明文、僅保留存在旗標的設定副本，供前端安全顯示。
+func (s Settings) Masked() Settings {
+	out := s
+	out.HasGitHubToken = s.GitHubToken != ""
+	out.GitHubToken = ""
+	out.HasWebhookAuthValue = s.WebhookAuthValue != ""
+	out.WebhookAuthValue = ""
+	return out
+}
+
+// ReleaseInfo 描述單一 GitHub Release 版本與對應平台的安裝包資訊。
+type ReleaseInfo struct {
+	TagName      string    `json:"tag_name"`
+	Name         string    `json:"name"`
+	Body         string    `json:"body"`
+	HTMLURL      string    `json:"html_url"`
+	Prerelease   bool      `json:"prerelease"`
+	PublishedAt  time.Time `json:"published_at"`
+	AssetName    string    `json:"asset_name"`
+	AssetURL     string    `json:"asset_url"`
+	AssetSize    int64     `json:"asset_size"`
+	Compatible   bool      `json:"compatible"`
+	IsNewer      bool      `json:"is_newer"`
+	IsCurrent    bool      `json:"is_current"`
+	IsInstalled  bool      `json:"is_installed"`
+}
+
+// InstalledRelease 描述已下載並解壓於本機 updates/releases 目錄的版本。
+type InstalledRelease struct {
+	TagName     string    `json:"tag_name"`
+	InstalledAt time.Time `json:"installed_at"`
+	IsCurrent   bool      `json:"is_current"`
+	IsPrevious  bool      `json:"is_previous"`
+	BinaryPath  string    `json:"binary_path"`
+}
+
+// LogEntry 為更新流程的單一時間軸紀錄。
+type LogEntry struct {
+	Timestamp time.Time `json:"timestamp"`
+	Level     string    `json:"level"`
+	Message   string    `json:"message"`
+}
+
+// EnvironmentInfo 描述目前執行環境的更新能力。
+type EnvironmentInfo struct {
+	OS                string `json:"os"`
+	Arch              string `json:"arch"`
+	ExpectedAsset     string `json:"expected_asset"`
+	DeploymentMode    string `json:"deployment_mode"` // pterodactyl | docker | host
+	UpdateRoot        string `json:"update_root"`
+	OverlaySupported  bool   `json:"overlay_supported"`
+	OverlayActive     bool   `json:"overlay_active"`
+	ActiveReleaseTag  string `json:"active_release_tag"`
+	PreviousReleaseTag string `json:"previous_release_tag"`
+	CanSelfRestart    bool   `json:"can_self_restart"`
+}
+
+// StatusSnapshot 為前端更新中心輪詢使用的完整狀態快照。
+type StatusSnapshot struct {
+	CurrentVersion    string             `json:"current_version"`
+	State             RunState           `json:"state"`
+	ProgressPercent   int                `json:"progress_percent"`
+	StageMessage      string             `json:"stage_message"`
+	TargetTag         string             `json:"target_tag"`
+	LastError         string             `json:"last_error"`
+	LastCheckedAt     *time.Time         `json:"last_checked_at,omitempty"`
+	HasUpdate         bool               `json:"has_update"`
+	LatestRelease     *ReleaseInfo       `json:"latest_release,omitempty"`
+	Releases          []ReleaseInfo      `json:"releases"`
+	InstalledReleases []InstalledRelease `json:"installed_releases"`
+	Environment       EnvironmentInfo    `json:"environment"`
+	Settings          Settings           `json:"settings"`
+	Logs              []LogEntry         `json:"logs"`
+}

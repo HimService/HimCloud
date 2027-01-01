@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AnnouncementBar from "@/components/AnnouncementBar.vue"
-import {ArrowLeft,Cloud,LayoutDashboard,Server,Users,Layers,Megaphone,Palette,Puzzle,SlidersHorizontal} from 'lucide-vue-next'
+import {ArrowLeft,Cloud,LayoutDashboard,Server,Users,Layers,Megaphone,Palette,Puzzle,SlidersHorizontal,RefreshCw} from 'lucide-vue-next'
 import {brand} from '@/branding'
 const links=[
   {to:'/admin',title:'系統總覽',icon:LayoutDashboard},
@@ -11,6 +11,7 @@ const links=[
   {to:'/admin/plugins',title:'插件管理',icon:Puzzle},
   {to:'/admin/announcements',title:'公告管理',icon:Megaphone},
   {to:'/admin/branding',title:'品牌與外觀',icon:Palette},
+  {to:'/admin/updates',title:'系統更新',icon:RefreshCw},
 ]
 </script>
 <template>

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -35,6 +36,9 @@ func main() {
 		return
 	}
 	if err := app.Run(cfg); err != nil {
+		if errors.Is(err, app.ErrRestartRequested) {
+			os.Exit(app.ExitCodeRestart)
+		}
 		fmt.Fprintf(os.Stderr, "Panel 執行失敗: %v\n", err)
 		os.Exit(1)
 	}
